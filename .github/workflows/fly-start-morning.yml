@@ -143,7 +143,7 @@ jobs:
             if [ "$HTTP" = "200" ]; then
               OK=$(echo "$BODY" | jq -r '.ok // false' 2>/dev/null || echo "false")
               if [ "$OK" = "true" ]; then
-                echo "==> Health check PASSED (ok=true, database connected)."
+                echo "==> Health check PASSED (ok=true, process up). DB is checked via /ready if needed."
                 exit 0
               fi
               echo "HTTP 200 but ok!=true — app may still be starting."

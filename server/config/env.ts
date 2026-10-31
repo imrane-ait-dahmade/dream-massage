@@ -40,23 +40,23 @@ const envSchema = z.object({
   // Any DB touch more often than Neon's ~5 min autosuspend keeps compute billed.
   SHELLY_DB_RECONCILE_INTERVAL_MS: z
     .string()
-    .default('1800000')
+    .default('3600000')
     .transform((v) => parseInt(v, 10)),
   // Flush aggregated min/max/avg power + live chair fields (power, lastSynced) to DB.
   // Session start/end and status changes are always written immediately.
   POWER_METRICS_FLUSH_INTERVAL_MS: z
     .string()
-    .default('900000')
+    .default('1800000')
     .transform((v) => parseInt(v, 10)),
   // Short in-process cache for dashboard/home API responses.
   DASHBOARD_CACHE_TTL_MS: z
     .string()
-    .default('15000')
+    .default('60000')
     .transform((v) => parseInt(v, 10)),
   // Socket.IO heartbeat + client REST fallback cadence when WS is down.
   DASHBOARD_FALLBACK_REFRESH_MS: z
     .string()
-    .default('300000')
+    .default('900000')
     .transform((v) => parseInt(v, 10)),
   // Today revenue / open shift cache. Invalidated on transitions and API mutations.
   DASHBOARD_META_CACHE_TTL_MS: z
@@ -75,7 +75,7 @@ const envSchema = z.object({
     .transform((v) => v === 'true'),
   AUTO_SHIFT_CHECK_INTERVAL_MS: z
     .string()
-    .default('900000')
+    .default('1800000')
     .transform((v) => parseInt(v, 10)),
   ALLOW_MULTIPLE_OPEN_SHIFTS: z
     .string()

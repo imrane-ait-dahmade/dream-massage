@@ -193,11 +193,24 @@ export function getLocalSecondsSinceMidnight(now: Date, tz: string): number {
   return h * 3600 + m * 60 + s;
 }
 
-/** Milliseconds until the next :00, :15, :30, or :45 boundary in APP_TIMEZONE. */
-export function msUntilNextQuarterHour(now: Date = new Date(), tz: string = env.APP_TIMEZONE): number {
+/**
+ * Milliseconds until the next aligned clock boundary in APP_TIMEZONE.
+ * `intervalMinutes` must divide 60 (e.g. 15 → :00/:15/:30/:45, 30 → :00/:30).
+ */
+export function msUntilNextAlignedSlot(
+  intervalMinutes: number,
+  now: Date = new Date(),
+  tz: string = env.APP_TIMEZONE,
+): number {
+  const minutes = Math.max(1, Math.floor(intervalMinutes));
   const sec = getLocalSecondsSinceMidnight(now, tz);
-  const interval = 15 * 60;
+  const interval = minutes * 60;
   const nextSlot = (Math.floor(sec / interval) + 1) * interval;
   const waitSec = nextSlot >= 24 * 3600 ? interval : nextSlot - sec;
   return Math.max(1_000, waitSec * 1000);
+}
+
+/** Milliseconds until the next :00, :15, :30, or :45 boundary in APP_TIMEZONE. */
+export function msUntilNextQuarterHour(now: Date = new Date(), tz: string = env.APP_TIMEZONE): number {
+  return msUntilNextAlignedSlot(15, now, tz);
 }

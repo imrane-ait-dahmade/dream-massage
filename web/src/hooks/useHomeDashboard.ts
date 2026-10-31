@@ -28,7 +28,8 @@ export function defaultFilters(): HomeDashboardFilters {
   };
 }
 
-const FALLBACK_POLL_MS = 300_000;
+/** REST safety net only — live updates come from the socket. Keep high for Neon Free. */
+const FALLBACK_POLL_MS = 900_000;
 const LIVE_REFETCH_DELAY_MS = 2_000;
 const BACKOFF_MS = [5_000, 15_000, 30_000, 60_000] as const;
 

@@ -29,7 +29,7 @@ import { AuthGuard } from '@/components/AuthGuard';
 
 // ── Local helpers ──────────────────────────────────────────────────────────────
 
-const FALLBACK_POLL_MS = 300_000;
+const FALLBACK_POLL_MS = 900_000;
 const REFETCH_DELAY_MS = 2_000;
 
 function formatDuration(seconds: number): string {

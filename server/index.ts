@@ -79,8 +79,22 @@ app.use((req, res, next) => {
 });
 
 // ── Health (public) ────────────────────────────────────────────────────────────
+// Process-only: do NOT touch Neon here. Fly keepalives / load balancers would
+// otherwise wake the DB every few minutes and burn Free-plan compute hours.
+// Use GET /ready when you need a DB connectivity check (deploys / diagnostics).
 
-app.get('/health', async (_req, res) => {
+app.get('/health', (_req, res) => {
+  res.status(200).json({
+    ok:        true,
+    service:   'dream-massage-realtime-server',
+    timestamp: new Date().toISOString(),
+    timezone:  getTimezone(),
+    uptime:    Math.floor(process.uptime()),
+    database:  'not_checked',
+  });
+});
+
+app.get('/ready', async (_req, res) => {
   let dbOk = false;
   let dbError: string | null = null;
   try {

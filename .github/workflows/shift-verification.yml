@@ -1,12 +1,10 @@
 name: Shift verification
 
-# Closes stale OPEN shifts and opens due shifts via the existing auto-shift sync.
-# Runs every 15 minutes (GitHub Actions cron is UTC).
+# Manual / backup only. In-app auto-shift job already runs on the Fly machine.
+# A 15-min GitHub cron was double-hitting Neon and fighting Free-plan scale-to-zero.
 # Idempotent: POST /api/shifts/automation/run is safe to call repeatedly.
 # Skips gracefully when the Fly machine is stopped overnight.
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch: {}
 
 env:

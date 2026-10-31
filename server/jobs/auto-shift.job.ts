@@ -1,7 +1,7 @@
 import { env } from '../config/env';
 import { runAutoShiftCheck } from '../modules/shifts/auto-shift.service';
 import type { AutoShiftCheckResult } from '../modules/shifts/auto-shift.types';
-import { getTimezone, msUntilNextQuarterHour } from '../utils/time';
+import { getTimezone, msUntilNextAlignedSlot } from '../utils/time';
 import { logger } from '../utils/logger';
 
 // ── Module-level state ─────────────────────────────────────────────────────────
@@ -10,6 +10,14 @@ let timeoutId:     NodeJS.Timeout | null = null;
 let lastRunAt:     Date | null           = null;
 let lastResult:    AutoShiftCheckResult | null = null;
 let lastError:     string | null         = null;
+
+/** Align to clock slots; clamp to 15–60 min so Neon Free can idle between runs. */
+function autoShiftAlignMinutes(): number {
+  const fromEnv = Math.round(env.AUTO_SHIFT_CHECK_INTERVAL_MS / 60_000);
+  if (fromEnv >= 60) return 60;
+  if (fromEnv >= 30) return 30;
+  return 15;
+}
 
 // ── Status ─────────────────────────────────────────────────────────────────────
 
@@ -59,8 +67,9 @@ export async function runAutoShiftSyncJob(): Promise<AutoShiftCheckResult> {
 // ── Lifecycle ──────────────────────────────────────────────────────────────────
 
 function scheduleNextAlignedRun(): void {
-  const delay = msUntilNextQuarterHour();
-  logger.info(`[auto-shift-job] Next aligned check in ${Math.round(delay / 1000)}s`);
+  const alignMin = autoShiftAlignMinutes();
+  const delay = msUntilNextAlignedSlot(alignMin);
+  logger.info(`[auto-shift-job] Next :${String(alignMin).padStart(2, '0')}-min aligned check in ${Math.round(delay / 1000)}s`);
   timeoutId = setTimeout(() => {
     runAutoShiftSyncJob()
       .catch((err: unknown) => {
@@ -83,8 +92,9 @@ export function startAutoShiftJob(): void {
   }
 
   const tz = getTimezone();
+  const alignMin = autoShiftAlignMinutes();
   logger.info(
-    `[auto-shift-job] Starting — aligned :00/:15/:30/:45 in ${tz} | ` +
+    `[auto-shift-job] Starting — every ${alignMin}m aligned in ${tz} | ` +
     `shop=${env.AUTO_SHIFT_SHOP_OPEN_TIME}–${env.AUTO_SHIFT_SHOP_CLOSE_TIME} | ` +
     `allowMultipleOpenShifts=${env.ALLOW_MULTIPLE_OPEN_SHIFTS}`,
   );

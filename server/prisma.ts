@@ -6,7 +6,15 @@ function createClient(): PrismaClient {
   if (!process.env.DATABASE_URL) {
     throw new Error('[prisma] DATABASE_URL is not set');
   }
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  // Keep the pool small and drop idle clients so Neon Free can scale to zero
+  // after ~5 minutes of inactivity (held TCP connections prevent suspend).
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 5,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
+    allowExitOnIdle: true,
+  });
   const adapter = new PrismaPg(pool);
   return new PrismaClient({ adapter });
 }
