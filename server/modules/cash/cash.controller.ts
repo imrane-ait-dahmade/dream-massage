@@ -5,12 +5,14 @@ import type { AuthRequest } from '../../middleware/auth.middleware';
 import {
   isAssistant,
   isOwnerOrAdmin,
+  requireAssistant,
   requireOwner,
   requireOwnerAdmin,
 } from '../../middleware/auth.middleware';
 import type { AuthUser } from '../auth/auth.service';
 import { getBusinessDate, getTimezone } from '../../utils/time';
 import { cashService } from './cash.service';
+import { cashChangeRequestService } from './cash-change-request.service';
 import { adminCreditBodySchema } from './cash.credit-http';
 import { normalizeReason } from './cash.logic';
 import { authenticatedStaffMemberId } from './cash-access';
@@ -60,6 +62,13 @@ const adjustSchema = z
     desiredBalance: z.number().finite(),
     reason: z.string().max(500).optional().nullable(),
     staffMemberId: z.string().min(1).optional(),
+  })
+  .strict();
+
+const changeRequestSchema = z
+  .object({
+    desiredBalance: z.number().finite(),
+    reason: z.string().min(1).max(500),
   })
   .strict();
 
@@ -244,6 +253,27 @@ router.get('/accounts/:cashAccountId', async (req: AuthRequest, res) => {
     handleError(res, err);
   }
 });
+
+// POST /api/cash/accounts/:cashAccountId/change-requests — ASSISTANT requests balance correction
+router.post(
+  '/accounts/:cashAccountId/change-requests',
+  requireAssistant,
+  (req: AuthRequest, res) => {
+    const parsed = changeRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: 'Payload invalide', details: parsed.error.flatten() });
+      return;
+    }
+    if (!req.user) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    cashChangeRequestService
+      .createRequest(req.params.cashAccountId, parsed.data, req.user)
+      .then((request) => res.status(201).json({ ok: true, request }))
+      .catch((err) => handleError(res, err));
+  },
+);
 
 // ── Admin write routes ────────────────────────────────────────────────────────
 

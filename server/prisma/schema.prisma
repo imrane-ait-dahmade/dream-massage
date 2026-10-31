@@ -38,6 +38,8 @@ model User {
   createdBonusAdjustments ShiftBonusAdjustment[]  @relation("BonusAdjustmentCreatedBy")
   sessionPlanChangeRequestsRequested SessionPlanChangeRequest[] @relation("SessionPlanChangeRequestedBy")
   sessionPlanChangeRequestsReviewed  SessionPlanChangeRequest[] @relation("SessionPlanChangeReviewedBy")
+  cashChangeRequestsRequested        CashChangeRequest[]        @relation("CashChangeRequestedBy")
+  cashChangeRequestsReviewed         CashChangeRequest[]        @relation("CashChangeReviewedBy")
   cashMovementsCreated               CashMovement[]             @relation("CashMovementCreatedBy")
 
   @@map("users")
@@ -616,6 +618,7 @@ model CashAccount {
 
   staffMember StaffMember? @relation(fields: [staffMemberId], references: [id], onDelete: SetNull)
   movements   CashMovement[]
+  changeRequests CashChangeRequest[]
   shifts      Shift[]
   schedules   StaffSchedule[]
 
@@ -640,12 +643,51 @@ model CashMovement {
   cashAccount CashAccount  @relation(fields: [cashAccountId], references: [id], onDelete: Restrict)
   staffMember StaffMember? @relation(fields: [staffMemberId], references: [id], onDelete: SetNull)
   createdBy   User?        @relation("CashMovementCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  appliedChangeRequests CashChangeRequest[] @relation("CashChangeAppliedMovement")
 
   @@index([cashAccountId, createdAt])
   @@index([staffMemberId, createdAt])
   @@index([referenceType, referenceId])
   @@index([type, createdAt])
   @@map("cash_movements")
+}
+
+// Assistant requests a new till balance; OWNER/ADMIN approves → CashService.adjust.
+// See RAW_SQL_CONSTRAINTS.md for unique_pending_cash_change_per_account partial index.
+model CashChangeRequest {
+  id String @id @default(uuid())
+
+  cashAccountId String @map("cash_account_id")
+
+  requestedByUserId String? @map("requested_by_user_id")
+  reviewedByUserId  String? @map("reviewed_by_user_id")
+
+  originalBalance Decimal @map("original_balance") @db.Decimal(12, 2)
+  desiredBalance  Decimal @map("desired_balance") @db.Decimal(12, 2)
+
+  reason     String                   @db.Text
+  status     CashChangeRequestStatus  @default(PENDING)
+  reviewNote String?                  @map("review_note") @db.Text
+  reviewedAt DateTime?                @map("reviewed_at")
+
+  // Detects stale approvals when the till balance changed after the request was created.
+  cashAccountUpdatedAtAtRequest DateTime @map("cash_account_updated_at_at_request")
+
+  appliedMovementId String? @map("applied_movement_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  cashAccount     CashAccount   @relation(fields: [cashAccountId], references: [id], onDelete: Restrict)
+  requestedBy     User?         @relation("CashChangeRequestedBy", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  reviewedBy      User?         @relation("CashChangeReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  appliedMovement CashMovement? @relation("CashChangeAppliedMovement", fields: [appliedMovementId], references: [id], onDelete: SetNull)
+
+  @@index([cashAccountId])
+  @@index([status])
+  @@index([requestedByUserId])
+  @@index([createdAt])
+  @@map("cash_change_requests")
 }
 
 // ── Enums ─────────────────────────────────────────────────────────────────────
@@ -722,6 +764,12 @@ enum CommissionType {
 }
 
 enum SessionPlanChangeRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum CashChangeRequestStatus {
   PENDING
   APPROVED
   REJECTED

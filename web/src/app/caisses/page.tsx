@@ -414,6 +414,12 @@ function CashPageContent() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <Link
+              href="/cash-change-requests"
+              className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+            >
+              Corrections
+            </Link>
             {user && (
               <span className="hidden text-xs text-stone-500 sm:inline">{user.name}</span>
             )}

@@ -721,6 +721,45 @@ export interface CreateSessionModificationPayload {
   reason: string;
 }
 
+// ── Cash balance correction requests ──────────────────────────────────────────
+
+export type CashChangeRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface CashChangeRequest {
+  id: string;
+  cashAccountId: string;
+  requestedByUserId: string | null;
+  reviewedByUserId: string | null;
+  originalBalance: number;
+  desiredBalance: number;
+  reason: string;
+  status: CashChangeRequestStatus;
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  cashAccountUpdatedAtAtRequest: string;
+  appliedMovementId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  cashAccount: {
+    id: string;
+    code: string;
+    name: string;
+    currentBalance: number;
+    staffMemberId: string | null;
+    staffMemberName: string | null;
+  };
+  requestedBy: { id: string; name: string; role: string } | null;
+  reviewedBy: { id: string; name: string; role: string } | null;
+  appliedMovement: {
+    id: string;
+    type: string;
+    amount: number;
+    balanceBefore: number;
+    balanceAfter: number;
+    createdAt: string;
+  } | null;
+}
+
 // ── Cash accounts (physical tills — Caisse 1 / Caisse 2) ───────────────────────
 
 export type CashMovementType =

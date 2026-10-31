@@ -132,7 +132,21 @@ this index. Migration `20260721220000_session_modification_paid_amount` adds pai
 amount snapshots and allows amount-only requests (plan fields nullable); the
 partial unique index is unchanged.
 
-### 9. One INITIAL_BALANCE per cash account
+### 9. One PENDING cash balance-change request per till
+
+Prevents two concurrent open approval requests on the same physical cash account.
+
+```sql
+CREATE UNIQUE INDEX unique_pending_cash_change_per_account
+  ON cash_change_requests (cash_account_id)
+  WHERE status = 'PENDING';
+```
+
+**Enforcement order**: `cash-change-request.service.ts` rejects a second PENDING
+request before insert. This index is the database-level safety net against races.
+Migration `20261031140000_add_cash_change_requests` creates the table and this index.
+
+### 10. One INITIAL_BALANCE per cash account
 
 Production cutover: at most one opening-balance movement per ledger account.
 

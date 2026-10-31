@@ -145,4 +145,19 @@ router.get('/plan-change-requests', requireAssistant, (req: Request, res: Respon
     .catch((err: unknown) => handleError(res, err));
 });
 
+// GET /api/assistant/cash-change-requests — ASSISTANT sees only own till requests
+router.get('/cash-change-requests', requireAssistant, (req: Request, res: Response) => {
+  const user = (req as AuthRequest).user!;
+  const statusRaw = queryStr(req, 'status');
+  const status =
+    statusRaw === 'PENDING' || statusRaw === 'APPROVED' || statusRaw === 'REJECTED'
+      ? statusRaw
+      : undefined;
+
+  assistantService
+    .listMyCashChangeRequests(user, { status })
+    .then((requests) => res.json({ ok: true, requests }))
+    .catch((err: unknown) => handleError(res, err));
+});
+
 export default router;

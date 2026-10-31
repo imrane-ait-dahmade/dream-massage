@@ -9,6 +9,7 @@ import type { AuthUser } from '../auth/auth.service';
 import { getBusinessDate, getDayBoundsUtc } from '../../utils/time';
 import { SESSION_OPERATIONAL_WHERE } from '../archive/archive-filters';
 import { sessionPlanChangeService } from '../sessions/session-plan-change.service';
+import { cashChangeRequestService } from '../cash/cash-change-request.service';
 import type {
   AssistantAlert,
   AssistantCloseShiftResponse,
@@ -577,6 +578,24 @@ export class AssistantService {
     }
 
     return sessionPlanChangeService.listRequests({
+      requestedByUserId: user.id,
+      status: filters?.status,
+      limit: 100,
+    });
+  }
+
+  /** ASSISTANT may only list their own cash balance-change requests. */
+  async listMyCashChangeRequests(
+    user: AuthUser,
+    filters?: { status?: 'PENDING' | 'APPROVED' | 'REJECTED' },
+  ) {
+    if (user.role !== 'ASSISTANT') {
+      const err = new Error('Forbidden');
+      (err as Error & { status?: number }).status = 403;
+      throw err;
+    }
+
+    return cashChangeRequestService.listRequests({
       requestedByUserId: user.id,
       status: filters?.status,
       limit: 100,

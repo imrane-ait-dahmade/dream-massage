@@ -16,9 +16,11 @@ import {
 } from 'lucide-react';
 import { AuthGuard } from '@/components/AuthGuard';
 import { AssistantPlanChangeRequestModal } from '@/components/assistant/AssistantPlanChangeRequestModal';
+import { AssistantCashChangeRequestModal } from '@/components/assistant/AssistantCashChangeRequestModal';
 import {
   getAssistantToday,
   getAssistantPlanChangeRequests,
+  getAssistantCashChangeRequests,
   getCashAccounts,
   logout,
   startAssistantShift,
@@ -28,6 +30,7 @@ import type {
   AssistantDashboardResponse,
   AssistantSessionRow,
   AssistantShiftTypeOption,
+  CashChangeRequest,
   SessionPlanChangeRequest,
 } from '@/lib/types';
 import { formatCashDH, formatDH, formatElapsed, formatTimeHHMM } from '@/lib/format';
@@ -38,6 +41,12 @@ import {
   planChangeStatusClass,
   planChangeStatusLabel,
 } from '@/lib/plan-change';
+import {
+  cashChangeStatusClass,
+  cashChangeStatusLabel,
+  formatAmountDiff,
+  amountDiff,
+} from '@/lib/cash-change';
 
 function billingLabel(status: string): string {
   const map: Record<string, string> = {
@@ -181,14 +190,17 @@ function AssistantContent() {
   const router = useRouter();
   const [data, setData] = useState<AssistantDashboardResponse | null>(null);
   const [requests, setRequests] = useState<SessionPlanChangeRequest[]>([]);
+  const [cashRequests, setCashRequests] = useState<CashChangeRequest[]>([]);
   const [caisseBalance, setCaisseBalance] = useState<number | null>(null);
   const [caisseBusinessDate, setCaisseBusinessDate] = useState<string | null>(null);
   const [caisseName, setCaisseName] = useState<string | null>(null);
+  const [caisseAccountId, setCaisseAccountId] = useState<string | null>(null);
   const [caisseError, setCaisseError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [requesting, setRequesting] = useState<AssistantSessionRow | null>(null);
+  const [cashRequestOpen, setCashRequestOpen] = useState(false);
   const [shiftBusy, setShiftBusy] = useState(false);
   const [shiftError, setShiftError] = useState<string | null>(null);
 
@@ -197,9 +209,10 @@ function AssistantContent() {
     setError(null);
     setCaisseError(null);
     try {
-      const [dash, req, cash] = await Promise.all([
+      const [dash, req, cashReq, cash] = await Promise.all([
         getAssistantToday(),
         getAssistantPlanChangeRequests(),
+        getAssistantCashChangeRequests().catch(() => ({ ok: true, requests: [] as CashChangeRequest[] })),
         getCashAccounts().catch((err: unknown) => {
           setCaisseError(err instanceof Error ? err.message : 'Caisse indisponible');
           return null;
@@ -207,15 +220,18 @@ function AssistantContent() {
       ]);
       setData(dash);
       setRequests(req.requests ?? []);
+      setCashRequests(cashReq.requests ?? []);
       if (cash) {
         setCaisseBusinessDate(cash.businessDate);
         const account = cash.accounts[0] ?? null;
         setCaisseBalance(account ? account.physicalBalance : null);
         setCaisseName(account ? account.name : null);
+        setCaisseAccountId(account ? account.cashAccountId : null);
       } else {
         setCaisseBalance(null);
         setCaisseBusinessDate(null);
         setCaisseName(null);
+        setCaisseAccountId(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de chargement');
@@ -475,6 +491,15 @@ function AssistantContent() {
                     {caisseName ? `${caisseName} · ` : ''}
                     Journée {caisseBusinessDate ?? date}
                   </p>
+                  {caisseAccountId && (
+                    <button
+                      type="button"
+                      onClick={() => setCashRequestOpen(true)}
+                      className="mt-3 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50"
+                    >
+                      Demander une correction
+                    </button>
+                  )}
                 </>
               ) : (
                 <>
@@ -486,6 +511,34 @@ function AssistantContent() {
               )}
             </div>
           </div>
+          {cashRequests.length > 0 && (
+            <div className="mt-3 space-y-1.5 border-t border-amber-100 pt-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">
+                Mes demandes caisse
+              </p>
+              {cashRequests.slice(0, 5).map((r) => (
+                <div
+                  key={r.id}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-white/70 px-2.5 py-1.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-stone-800">
+                      {formatDH(r.originalBalance)} → {formatDH(r.desiredBalance)}
+                      <span className="ml-1 text-stone-500">
+                        ({formatAmountDiff(amountDiff(r.originalBalance, r.desiredBalance))})
+                      </span>
+                    </p>
+                    <p className="truncate text-[10px] text-stone-500">{r.reason}</p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${cashChangeStatusClass(r.status)}`}
+                  >
+                    {cashChangeStatusLabel(r.status)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section>
@@ -574,6 +627,21 @@ function AssistantContent() {
           onSuccess={() => {
             setRequesting(null);
             setToast('Demande envoyée — en attente de validation.');
+            window.setTimeout(() => setToast(null), 4000);
+            void load();
+          }}
+        />
+      )}
+
+      {cashRequestOpen && caisseAccountId != null && caisseBalance != null && (
+        <AssistantCashChangeRequestModal
+          cashAccountId={caisseAccountId}
+          cashAccountName={caisseName ?? 'Ma caisse'}
+          currentBalance={caisseBalance}
+          onClose={() => setCashRequestOpen(false)}
+          onSuccess={() => {
+            setCashRequestOpen(false);
+            setToast('Demande de correction caisse envoyée — en attente de validation.');
             window.setTimeout(() => setToast(null), 4000);
             void load();
           }}

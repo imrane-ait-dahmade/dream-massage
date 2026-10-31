@@ -36,6 +36,7 @@ import sessionRouter from './modules/sessions/session.controller';
 import sessionPlanChangeRouter from './modules/sessions/session-plan-change.controller';
 import assistantRouter from './modules/assistant/assistant.controller';
 import cashRouter from './modules/cash/cash.controller';
+import cashChangeRequestRouter from './modules/cash/cash-change-request.controller';
 
 const app = express();
 
@@ -54,6 +55,8 @@ app.use(cookieParser());
 const RUNTIME_MUTATION_PREFIXES = [
   '/api/sessions',
   '/api/session-plan-change-requests',
+  '/api/cash-change-requests',
+  '/api/cash',
   '/api/settings',
   '/api/chairs',
   '/api/shifts',
@@ -369,6 +372,7 @@ app.use('/api/shifts', requireAuth, requireOwnerAdmin, shiftRouter);
 
 app.use('/api/sessions', requireAuth, sessionRouter);
 app.use('/api/session-plan-change-requests', requireAuth, sessionPlanChangeRouter);
+app.use('/api/cash-change-requests', requireAuth, cashChangeRequestRouter);
 
 // ── Cash accounts (owner/admin + assigned staff read) ─────────────────────────
 

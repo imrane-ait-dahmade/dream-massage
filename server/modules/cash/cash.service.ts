@@ -686,17 +686,21 @@ export const cashService = {
   /**
    * Set desired balance via ADMIN_ADJUSTMENT delta (never silent overwrite).
    * Example: 1300 → 1250 creates ADMIN_ADJUSTMENT -50.
+   * Pass externalTx when approving a CashChangeRequest in the same transaction.
    */
-  async adjust(input: {
-    cashAccountId: string;
-    desiredBalance: number;
-    reason?: string | null;
-    createdById?: string | null;
-    staffMemberId?: string | null;
-  }) {
+  async adjust(
+    input: {
+      cashAccountId: string;
+      desiredBalance: number;
+      reason?: string | null;
+      createdById?: string | null;
+      staffMemberId?: string | null;
+    },
+    externalTx?: Prisma.TransactionClient,
+  ) {
     const reason = normalizeReason(input.reason);
 
-    return prisma.$transaction(async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       const account = await requireCashAccount(tx, input.cashAccountId);
       const staffMemberId =
         input.staffMemberId != null && input.staffMemberId !== ''
@@ -725,7 +729,10 @@ export const cashService = {
       });
 
       return { movement, ...plan };
-    });
+    };
+
+    if (externalTx) return run(externalTx);
+    return prisma.$transaction(run);
   },
 
   /** Post opposite REVERSAL for an existing movement (idempotent per original id). */

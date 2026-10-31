@@ -12,6 +12,7 @@ interface Props {
   lastUpdated: Date | null;
   onLogout: () => void;
   pendingPlanChangeCount?: number;
+  pendingCashChangeCount?: number;
 }
 
 export function DashboardHeader({
@@ -20,6 +21,7 @@ export function DashboardHeader({
   lastUpdated,
   onLogout,
   pendingPlanChangeCount = 0,
+  pendingCashChangeCount = 0,
 }: Props) {
   return (
     <>
@@ -43,11 +45,20 @@ export function DashboardHeader({
           {/* Right actions */}
           <div className="flex items-center gap-0.5 md:gap-1">
             <Link
-              href="/caisses"
-              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white md:p-2"
-              title="Caisses"
+              href={pendingCashChangeCount > 0 ? '/cash-change-requests' : '/caisses'}
+              className="relative rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white md:p-2"
+              title={
+                pendingCashChangeCount > 0
+                  ? 'Corrections de caisse en attente'
+                  : 'Caisses'
+              }
             >
               <Wallet className="h-4 w-4" />
+              {pendingCashChangeCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-slate-900">
+                  {pendingCashChangeCount > 9 ? '9+' : pendingCashChangeCount}
+                </span>
+              )}
             </Link>
 
             <Link

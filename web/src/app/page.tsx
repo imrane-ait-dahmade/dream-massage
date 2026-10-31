@@ -5,7 +5,13 @@ import { useRouter } from 'next/navigation';
 import { AlertTriangle, WifiOff } from 'lucide-react';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useHomeDashboard } from '@/hooks/useHomeDashboard';
-import { logout, getMe, listSessionPlanChangeRequests, type AuthUser } from '@/lib/api';
+import {
+  logout,
+  getMe,
+  listSessionPlanChangeRequests,
+  listCashChangeRequests,
+  type AuthUser,
+} from '@/lib/api';
 import { AuthGuard } from '@/components/AuthGuard';
 import { formatClockTime } from '@/lib/format';
 import { DashboardHeader } from '@/components/dashboard/DashboardHeader';
@@ -50,6 +56,7 @@ interface AlertsProps {
   noOpenShift:        boolean;
   hasSessions:        boolean;
   pendingPlanChanges?: number;
+  pendingCashChanges?: number;
 }
 
 function AlertsSection({
@@ -58,6 +65,7 @@ function AlertsSection({
   noOpenShift,
   hasSessions,
   pendingPlanChanges = 0,
+  pendingCashChanges = 0,
 }: AlertsProps) {
   const alerts: { key: string; msg: string; cls: string }[] = [];
 
@@ -72,6 +80,12 @@ function AlertsSection({
       key: 'plan',
       msg: `${pendingPlanChanges} demande${pendingPlanChanges > 1 ? 's' : ''} de modification de plan`,
       cls: 'text-violet-300',
+    });
+  if (pendingCashChanges > 0)
+    alerts.push({
+      key: 'cash',
+      msg: `${pendingCashChanges} demande${pendingCashChanges > 1 ? 's' : ''} de correction de caisse`,
+      cls: 'text-amber-300',
     });
 
   if (alerts.length === 0) return null;
@@ -106,6 +120,7 @@ function DashboardContent() {
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [pendingPlanChanges, setPendingPlanChanges] = useState(0);
+  const [pendingCashChanges, setPendingCashChanges] = useState(0);
   useEffect(() => {
     getMe().then(setUser).catch(() => {});
   }, []);
@@ -113,6 +128,9 @@ function DashboardContent() {
   useEffect(() => {
     listSessionPlanChangeRequests({ status: 'PENDING', limit: 50 })
       .then((r) => setPendingPlanChanges(r.requests?.length ?? 0))
+      .catch(() => {});
+    listCashChangeRequests({ status: 'PENDING', limit: 50 })
+      .then((r) => setPendingCashChanges(r.requests?.length ?? 0))
       .catch(() => {});
   }, [data]);
 
@@ -138,6 +156,7 @@ function DashboardContent() {
         lastUpdated={lastUpdated}
         onLogout={() => void handleLogout()}
         pendingPlanChangeCount={pendingPlanChanges}
+        pendingCashChangeCount={pendingCashChanges}
       />
 
       <main className="mx-auto max-w-6xl space-y-4 px-3 py-4 md:px-4 md:py-5">
@@ -162,6 +181,7 @@ function DashboardContent() {
           noOpenShift={!hasOpenShift}
           hasSessions={activeSessions > 0}
           pendingPlanChanges={pendingPlanChanges}
+          pendingCashChanges={pendingCashChanges}
         />
 
         {/* API error banner */}
@@ -215,6 +235,9 @@ function DashboardContent() {
           loading={loading}
           onCorrect={() => {
             refetch();
+            listCashChangeRequests({ status: 'PENDING', limit: 50 })
+              .then((r) => setPendingCashChanges(r.requests?.length ?? 0))
+              .catch(() => {});
             listSessionPlanChangeRequests({ status: 'PENDING', limit: 50 })
               .then((r) => setPendingPlanChanges(r.requests?.length ?? 0))
               .catch(() => {});

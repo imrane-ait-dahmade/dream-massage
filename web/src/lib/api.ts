@@ -35,6 +35,8 @@ import type {
   SessionPlanChangeRequest,
   SessionPlanChangeRequestStatus,
   SessionPlanChangeResult,
+  CashChangeRequest,
+  CashChangeRequestStatus,
   CashAccountsListResponse,
   CashAccountDetailResponse,
   CashMovementsResponse,
@@ -1068,6 +1070,70 @@ export async function getAssistantPlanChangeRequests(params?: {
   if (params?.status) qs.set('status', params.status);
   const suffix = qs.toString() ? `?${qs}` : '';
   return apiRequest(`${BASE}/api/assistant/plan-change-requests${suffix}`);
+}
+
+export async function createCashChangeRequest(
+  cashAccountId: string,
+  payload: { desiredBalance: number; reason: string },
+): Promise<{ ok: boolean; request: CashChangeRequest }> {
+  return apiRequest(
+    `${BASE}/api/cash/accounts/${encodeURIComponent(cashAccountId)}/change-requests`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function listCashChangeRequests(params?: {
+  status?: CashChangeRequestStatus;
+  cashAccountId?: string;
+  limit?: number;
+}): Promise<{ ok: boolean; requests: CashChangeRequest[] }> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.cashAccountId) qs.set('cashAccountId', params.cashAccountId);
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs}` : '';
+  return apiRequest(`${BASE}/api/cash-change-requests${suffix}`);
+}
+
+export async function approveCashChangeRequest(
+  requestId: string,
+  payload?: { reviewNote?: string },
+): Promise<{ ok: boolean; request: CashChangeRequest }> {
+  return apiRequest(
+    `${BASE}/api/cash-change-requests/${encodeURIComponent(requestId)}/approve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export async function rejectCashChangeRequest(
+  requestId: string,
+  payload?: { reviewNote?: string },
+): Promise<{ ok: boolean; request: CashChangeRequest }> {
+  return apiRequest(
+    `${BASE}/api/cash-change-requests/${encodeURIComponent(requestId)}/reject`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export async function getAssistantCashChangeRequests(params?: {
+  status?: CashChangeRequestStatus;
+}): Promise<{ ok: boolean; requests: CashChangeRequest[] }> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  const suffix = qs.toString() ? `?${qs}` : '';
+  return apiRequest(`${BASE}/api/assistant/cash-change-requests${suffix}`);
 }
 
 // ── Business time (public) ─────────────────────────────────────────────────────
