@@ -258,8 +258,8 @@ export const cashChangeRequestService = {
       if (eligibility) throw httpError(eligibility.status, eligibility.message);
 
       const staleErr = assertCashRequestNotStale({
-        cashAccountUpdatedAtAtRequest: existing.cashAccountUpdatedAtAtRequest,
-        currentUpdatedAt: snap!.updatedAt,
+        originalBalance: toNum(existing.originalBalance),
+        currentBalance: snap!.currentBalance,
       });
       if (staleErr) throw httpError(staleErr.status, staleErr.message);
 

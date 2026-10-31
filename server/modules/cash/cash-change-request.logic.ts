@@ -142,24 +142,19 @@ export function assertRequestStillPending(
 }
 
 /**
- * Stale if the till's updatedAt moved since the request was created
- * (any balance mutation or assignment change bumps updatedAt).
+ * Stale only when the physical balance moved since the request was created.
+ * Do not use cash_accounts.updatedAt: assignment / unrelated row touches bump it
+ * without changing the balance, and would block valid approvals.
  */
 export function assertCashRequestNotStale(input: {
-  cashAccountUpdatedAtAtRequest: Date | null | undefined;
-  currentUpdatedAt: Date;
+  originalBalance: number;
+  currentBalance: number;
 }): HttpBusinessError | null {
-  if (!input.cashAccountUpdatedAtAtRequest) {
-    return {
-      status: 409,
-      message: 'Cette demande est obsolète (snapshot manquant).',
-    };
-  }
-  if (input.cashAccountUpdatedAtAtRequest.getTime() !== input.currentUpdatedAt.getTime()) {
+  if (round2(input.originalBalance) !== round2(input.currentBalance)) {
     return {
       status: 409,
       message:
-        'La caisse a changé depuis cette demande. Refusez-la et demandez une nouvelle correction.',
+        'Le solde de la caisse a changé depuis cette demande. Refusez-la et demandez une nouvelle correction.',
     };
   }
   return null;

@@ -91,19 +91,25 @@ test('assertRequestStillPending', () => {
   assert.equal(assertRequestStillPending('APPROVED')?.status, 409);
 });
 
-test('assertCashRequestNotStale compares timestamps', () => {
-  const t = new Date('2026-10-31T12:00:00.000Z');
+test('assertCashRequestNotStale compares balances only', () => {
   assert.equal(
     assertCashRequestNotStale({
-      cashAccountUpdatedAtAtRequest: t,
-      currentUpdatedAt: t,
+      originalBalance: 8286,
+      currentBalance: 8286,
     }),
     null,
   );
   assert.equal(
     assertCashRequestNotStale({
-      cashAccountUpdatedAtAtRequest: t,
-      currentUpdatedAt: new Date('2026-10-31T12:00:01.000Z'),
+      originalBalance: 8286,
+      currentBalance: 8286.001,
+    }),
+    null,
+  );
+  assert.equal(
+    assertCashRequestNotStale({
+      originalBalance: 8286,
+      currentBalance: 8000,
     })?.status,
     409,
   );
