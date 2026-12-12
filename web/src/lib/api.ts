@@ -1282,7 +1282,7 @@ export async function assignCashAccountStaff(
   );
 }
 
-/** OWNER-only chronological operations feed (plain French). */
+/** OWNER/ADMIN chronological operations feed (plain French). Assistants excluded. */
 export async function getOperationsHistory(params?: {
   from?: string;
   to?: string;

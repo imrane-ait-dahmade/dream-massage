@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { requireOwner } from '../../middleware/auth.middleware';
+import { requireOwnerAdmin } from '../../middleware/auth.middleware';
 import { operationsHistoryService } from './operations-history.service';
 
 const router = Router();
@@ -13,8 +13,8 @@ const querySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).optional(),
 });
 
-// GET /api/operations-history — OWNER only, read-only chronological feed
-router.get('/', requireOwner, (req: Request, res: Response) => {
+// GET /api/operations-history — OWNER/ADMIN only (prod owner account is ADMIN), not ASSISTANT
+router.get('/', requireOwnerAdmin, (req: Request, res: Response) => {
   const parsed = querySchema.safeParse(req.query);
   if (!parsed.success) {
     res.status(400).json({ ok: false, error: 'Paramètres invalides' });

@@ -44,7 +44,7 @@ export function DashboardHeader({
 
           {/* Right actions */}
           <div className="flex items-center gap-0.5 md:gap-1">
-            {user?.role === 'OWNER' && (
+            {(user?.role === 'OWNER' || user?.role === 'ADMIN') && (
               <Link
                 href="/historique"
                 className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white md:p-2"

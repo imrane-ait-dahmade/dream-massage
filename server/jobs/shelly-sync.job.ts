@@ -146,49 +146,63 @@ export async function processShellySyncTick(): Promise<{ hadTransition: boolean 
   let hadTransition = false;
 
   // Heartbeat + gap log for the owner timeline ("Le serveur n'a rien vérifié…").
+  // Heartbeats are stored for gap detection; Historique only shows POLLER_GAP rows.
   const gap = detectPollerGap({
     lastPollSuccessMs: previousSyncAt?.getTime() ?? null,
     nowMs: now.getTime(),
     expectedIntervalMs: env.SHELLY_POLL_INTERVAL_MS,
   });
-  if (gap.hasGap && gap.gapMs != null && allowDbAttempt()) {
+  if (gap.hasGap && gap.gapMs != null) {
     const gapMin = Math.round(gap.gapMs / 60_000);
     logger.warn(`[shelly-sync] Poller gap detected: ${gapMin} min (${gap.gapMs}ms)`);
-    try {
-      await prisma.deviceLog.create({
-        data: {
-          eventType: 'POLLER_GAP',
-          message: `Poller gap ${gapMin} min`,
-          severity: 'WARNING',
-          rawData: { gapMs: gap.gapMs, previousSyncAt: previousSyncAt?.toISOString() ?? null },
-        },
-        select: { id: true },
-      });
-    } catch (err) {
-      if (isTemporaryDbError(err)) recordDbFailure(err, (l) => logger.error(l));
-      else logger.warn(`[shelly-sync] Failed to persist POLLER_GAP: ${String(err)}`);
-    }
-  } else {
-    logger.debug(
-      `[shelly-sync] heartbeat ok at ${now.toISOString()} (prev=${previousSyncAt?.toISOString() ?? 'none'})`,
-    );
-    if (
-      allowDbAttempt() &&
-      now.getTime() - lastHeartbeatPersistMs >= HEARTBEAT_PERSIST_INTERVAL_MS
-    ) {
-      lastHeartbeatPersistMs = now.getTime();
+    if (allowDbAttempt()) {
       try {
         await prisma.deviceLog.create({
           data: {
-            eventType: 'POLLER_HEARTBEAT',
-            message: 'Poller OK',
-            severity: 'INFO',
-            rawData: { at: now.toISOString(), uptimeSec: Math.floor(process.uptime()) },
+            eventType: 'POLLER_GAP',
+            message: `Poller gap ${gapMin} min`,
+            severity: 'WARNING',
+            rawData: { gapMs: gap.gapMs, previousSyncAt: previousSyncAt?.toISOString() ?? null },
           },
           select: { id: true },
         });
       } catch (err) {
         if (isTemporaryDbError(err)) recordDbFailure(err, (l) => logger.error(l));
+        else logger.error(`[shelly-sync] Failed to persist POLLER_GAP: ${String(err)}`);
+      }
+    } else {
+      logger.warn('[shelly-sync] Skipped POLLER_GAP write — DB circuit open');
+    }
+  } else {
+    logger.debug(
+      `[shelly-sync] heartbeat ok at ${now.toISOString()} (prev=${previousSyncAt?.toISOString() ?? 'none'})`,
+    );
+    // First successful tick after boot (lastHeartbeatPersistMs === 0) writes immediately;
+    // then at most once per HEARTBEAT_PERSIST_INTERVAL_MS.
+    const due =
+      lastHeartbeatPersistMs === 0 ||
+      now.getTime() - lastHeartbeatPersistMs >= HEARTBEAT_PERSIST_INTERVAL_MS;
+    if (due) {
+      if (!allowDbAttempt()) {
+        logger.warn('[shelly-sync] Skipped POLLER_HEARTBEAT write — DB circuit open');
+      } else {
+        try {
+          await prisma.deviceLog.create({
+            data: {
+              eventType: 'POLLER_HEARTBEAT',
+              message: 'Poller OK',
+              severity: 'INFO',
+              rawData: { at: now.toISOString(), uptimeSec: Math.floor(process.uptime()) },
+            },
+            select: { id: true },
+          });
+          lastHeartbeatPersistMs = now.getTime();
+          logger.info('[shelly-sync] POLLER_HEARTBEAT persisted');
+        } catch (err) {
+          // Do not advance lastHeartbeatPersistMs on failure — retry next tick.
+          if (isTemporaryDbError(err)) recordDbFailure(err, (l) => logger.error(l));
+          else logger.error(`[shelly-sync] Failed to persist POLLER_HEARTBEAT: ${String(err)}`);
+        }
       }
     }
   }

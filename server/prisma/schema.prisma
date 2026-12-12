@@ -752,10 +752,14 @@ enum ShiftStatus {
   REVIEWED
 }
 
+// DB type was created as DeviceLogSeverity in the initial migration.
+// Without @@map, Prisma emits "LogSeverity" casts and every device_logs insert fails.
 enum LogSeverity {
   INFO
   WARNING
   ERROR
+
+  @@map("DeviceLogSeverity")
 }
 
 enum CommissionType {
