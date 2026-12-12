@@ -37,7 +37,7 @@ let lastSyncAt: Date | null = null;
 let consecutiveErrors = 0;
 let lastTransitionAt: Date | null = null;
 let lastTickHadTransition = false;
-/** Throttle DB heartbeats so Neon stays quiet — diagnostic history still gets samples. */
+/** Throttle DB heartbeats so Neon stays quiet — Historique still gets gap/heartbeat samples. */
 let lastHeartbeatPersistMs = 0;
 const HEARTBEAT_PERSIST_INTERVAL_MS = 15 * 60_000;
 const MAX_CONSECUTIVE_LOG = 5;

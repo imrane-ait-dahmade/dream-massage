@@ -40,7 +40,6 @@ import assistantRouter from './modules/assistant/assistant.controller';
 import cashRouter from './modules/cash/cash.controller';
 import cashChangeRequestRouter from './modules/cash/cash-change-request.controller';
 import operationsHistoryRouter from './modules/operations-history/operations-history.controller';
-import diagnosticRouter from './modules/diagnostic/diagnostic.controller';
 
 const app = express();
 
@@ -412,9 +411,6 @@ app.use('/api/cash', requireAuth, cashRouter);
 
 // Owner-only plain-French operations timeline (read-only)
 app.use('/api/operations-history', requireAuth, operationsHistoryRouter);
-
-// Owner-only diagnostic snapshot (Shelly / Wi-Fi / serveur / électricité / app)
-app.use('/api/diagnostic', requireAuth, diagnosticRouter);
 
 // ── 404 ────────────────────────────────────────────────────────────────────────
 
