@@ -117,7 +117,14 @@ export class ShellyService {
       const entry = byId.get(id);
 
       if (!entry || entry.online === 0) {
-        return { chairName, deviceId: id, isOnline: false, powerWatts: 0, relayIsOn: false };
+        return {
+          chairName,
+          deviceId: id,
+          isOnline: false,
+          powerWatts: 0,
+          relayIsOn: false,
+          aenergy: null,
+        };
       }
 
       const ds = entry.status;
@@ -141,7 +148,10 @@ export class ShellyService {
         relayIsOn = ds['switch:0'].output;
       }
 
-      return { chairName, deviceId: id, isOnline: true, powerWatts, relayIsOn };
+      // Energy history (Gen2+) — last 3 complete minutes for gap reconstruction
+      const aenergy = ds?.['switch:0']?.aenergy ?? ds?.['pm1:0']?.aenergy ?? null;
+
+      return { chairName, deviceId: id, isOnline: true, powerWatts, relayIsOn, aenergy };
     });
   }
 }

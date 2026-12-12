@@ -39,6 +39,7 @@ import sessionPlanChangeRouter from './modules/sessions/session-plan-change.cont
 import assistantRouter from './modules/assistant/assistant.controller';
 import cashRouter from './modules/cash/cash.controller';
 import cashChangeRequestRouter from './modules/cash/cash-change-request.controller';
+import operationsHistoryRouter from './modules/operations-history/operations-history.controller';
 
 const app = express();
 
@@ -407,6 +408,9 @@ app.use('/api/cash-change-requests', requireAuth, cashChangeRequestRouter);
 // ── Cash accounts (owner/admin + assigned staff read) ─────────────────────────
 
 app.use('/api/cash', requireAuth, cashRouter);
+
+// Owner-only plain-French operations timeline (read-only)
+app.use('/api/operations-history', requireAuth, operationsHistoryRouter);
 
 // ── 404 ────────────────────────────────────────────────────────────────────────
 

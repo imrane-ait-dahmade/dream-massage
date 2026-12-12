@@ -40,6 +40,7 @@ import type {
   CashAccountsListResponse,
   CashAccountDetailResponse,
   CashMovementsResponse,
+  OperationsHistoryResponse,
 } from './types';
 
 const DEV_API_FALLBACK = 'http://localhost:4001';
@@ -1279,4 +1280,20 @@ export async function assignCashAccountStaff(
       body: JSON.stringify(payload),
     },
   );
+}
+
+/** OWNER-only chronological operations feed (plain French). */
+export async function getOperationsHistory(params?: {
+  from?: string;
+  to?: string;
+  chairId?: string;
+  limit?: number;
+}): Promise<OperationsHistoryResponse> {
+  const q = new URLSearchParams();
+  if (params?.from) q.set('from', params.from);
+  if (params?.to) q.set('to', params.to);
+  if (params?.chairId) q.set('chairId', params.chairId);
+  if (params?.limit != null) q.set('limit', String(params.limit));
+  const qs = q.toString();
+  return apiRequest(`${BASE}/api/operations-history${qs ? `?${qs}` : ''}`);
 }
