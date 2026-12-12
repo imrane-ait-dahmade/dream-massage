@@ -37,6 +37,9 @@ let lastSyncAt: Date | null = null;
 let consecutiveErrors = 0;
 let lastTransitionAt: Date | null = null;
 let lastTickHadTransition = false;
+/** Throttle DB heartbeats so Neon stays quiet — diagnostic history still gets samples. */
+let lastHeartbeatPersistMs = 0;
+const HEARTBEAT_PERSIST_INTERVAL_MS = 15 * 60_000;
 const MAX_CONSECUTIVE_LOG = 5;
 
 // Process-level singleton guard for reconcile/flush timers owned by realtime job
@@ -169,6 +172,25 @@ export async function processShellySyncTick(): Promise<{ hadTransition: boolean 
     logger.debug(
       `[shelly-sync] heartbeat ok at ${now.toISOString()} (prev=${previousSyncAt?.toISOString() ?? 'none'})`,
     );
+    if (
+      allowDbAttempt() &&
+      now.getTime() - lastHeartbeatPersistMs >= HEARTBEAT_PERSIST_INTERVAL_MS
+    ) {
+      lastHeartbeatPersistMs = now.getTime();
+      try {
+        await prisma.deviceLog.create({
+          data: {
+            eventType: 'POLLER_HEARTBEAT',
+            message: 'Poller OK',
+            severity: 'INFO',
+            rawData: { at: now.toISOString(), uptimeSec: Math.floor(process.uptime()) },
+          },
+          select: { id: true },
+        });
+      } catch (err) {
+        if (isTemporaryDbError(err)) recordDbFailure(err, (l) => logger.error(l));
+      }
+    }
   }
 
   for (const reading of readings) {

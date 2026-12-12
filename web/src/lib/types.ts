@@ -883,3 +883,85 @@ export interface OperationsHistoryResponse {
   chairs: Array<{ id: string; name: string }>;
   items: OperationsHistoryItem[];
 }
+
+export interface DiagnosticChairLive {
+  id: string;
+  name: string;
+  displayName: string | null;
+  status: string;
+  isOnline: boolean;
+  lastSeenAt: string | null;
+  currentPowerWatts: number | null;
+  relayIsOn: boolean | null;
+  offlineSince: string | null;
+  activeSession: {
+    id: string;
+    startedAt: string;
+    anomalyType: string | null;
+  } | null;
+}
+
+export interface DiagnosticTimelineEvent {
+  id: string;
+  at: string;
+  chairId: string;
+  chairName: string;
+  eventType: string;
+  labelFr: string;
+  powerWatts: number | null;
+  message: string | null;
+  sessionId: string | null;
+}
+
+export interface DiagnosticNetworkChair {
+  chairId: string;
+  chairName: string;
+  offlineCount: number;
+  totalOfflineMs: number;
+  totalOfflineLabel: string;
+  longestOfflineMs: number;
+  longestOfflineLabel: string;
+}
+
+export interface DiagnosticAnomaly {
+  id: string;
+  chairId: string;
+  chairName: string;
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number | null;
+  anomalyType: string | null;
+  billingStatus: string;
+  status: string;
+  causeProbable: string;
+  causeKind: string;
+}
+
+export interface DiagnosticResponse {
+  ok: boolean;
+  generatedAt: string;
+  from: string;
+  to: string;
+  networkDays: number;
+  chairs: DiagnosticChairLive[];
+  timeline: DiagnosticTimelineEvent[];
+  network: {
+    days: number;
+    from: string;
+    chairs: DiagnosticNetworkChair[];
+  };
+  poller: {
+    lastPollAt: string | null;
+    processStartedAt: string;
+    uptimeSeconds: number;
+    gaps: Array<{
+      id: string;
+      at: string;
+      gapMs: number | null;
+      gapLabel: string | null;
+      message: string | null;
+    }>;
+    heartbeats: Array<{ id: string; at: string; message: string | null }>;
+  };
+  anomalies: DiagnosticAnomaly[];
+}

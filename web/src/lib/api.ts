@@ -41,6 +41,7 @@ import type {
   CashAccountDetailResponse,
   CashMovementsResponse,
   OperationsHistoryResponse,
+  DiagnosticResponse,
 } from './types';
 
 const DEV_API_FALLBACK = 'http://localhost:4001';
@@ -1296,4 +1297,20 @@ export async function getOperationsHistory(params?: {
   if (params?.limit != null) q.set('limit', String(params.limit));
   const qs = q.toString();
   return apiRequest(`${BASE}/api/operations-history${qs ? `?${qs}` : ''}`);
+}
+
+/** OWNER-only diagnostic snapshot (Shelly / Wi-Fi / serveur / électricité). */
+export async function getDiagnostic(params?: {
+  from?: string;
+  to?: string;
+  chairId?: string;
+  networkDays?: 7 | 30;
+}): Promise<DiagnosticResponse> {
+  const q = new URLSearchParams();
+  if (params?.from) q.set('from', params.from);
+  if (params?.to) q.set('to', params.to);
+  if (params?.chairId) q.set('chairId', params.chairId);
+  if (params?.networkDays != null) q.set('networkDays', String(params.networkDays));
+  const qs = q.toString();
+  return apiRequest(`${BASE}/api/diagnostic${qs ? `?${qs}` : ''}`);
 }
