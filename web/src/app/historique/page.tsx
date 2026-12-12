@@ -256,7 +256,7 @@ function HistoriqueContent() {
 
 export default function HistoriquePage() {
   return (
-    <AuthGuard allowedRoles={['OWNER']} wrongRolePath="/">
+    <AuthGuard allowedRoles={['OWNER', 'ADMIN']} wrongRolePath="/assistant">
       <HistoriqueContent />
     </AuthGuard>
   );
