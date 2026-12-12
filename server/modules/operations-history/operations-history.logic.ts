@@ -27,6 +27,7 @@ export type OpsHistoryItem = {
 export type RawChairOpsEvent = {
   id: string;
   atMs: number;
+  chairId?: string;
   chairName: string;
   eventType: string;
   message: string | null;
@@ -38,6 +39,50 @@ export type RawChairOpsEvent = {
   expectedAmount?: number | null;
   anomalyType?: string | null;
 };
+
+const START_EVENT_TYPES = new Set([
+  'START_DETECTED',
+  'START_CONFIRMED',
+  'SESSION_STARTED',
+]);
+const END_EVENT_TYPES = new Set(['END_CONFIRMED', 'SESSION_FINISHED']);
+
+/** Start detect → confirm is usually seconds; keep a small buffer for late paths. */
+export const START_CLUSTER_MS = 3 * 60_000;
+/** Collapse flapping Wi-Fi offline/online bursts on the same chair. */
+export const WIFI_CLUSTER_MS = 2 * 60_000;
+
+function chairKey(ev: RawChairOpsEvent): string {
+  return ev.chairId || ev.chairName || 'unknown';
+}
+
+function startRank(eventType: string): number {
+  if (eventType === 'SESSION_STARTED') return 3;
+  if (eventType === 'START_CONFIRMED') return 2;
+  if (eventType === 'START_DETECTED') return 1;
+  return 0;
+}
+
+function endRank(eventType: string): number {
+  if (eventType === 'SESSION_FINISHED') return 2;
+  if (eventType === 'END_CONFIRMED') return 1;
+  return 0;
+}
+
+function preferStart(a: RawChairOpsEvent, b: RawChairOpsEvent): RawChairOpsEvent {
+  const ra = startRank(a.eventType);
+  const rb = startRank(b.eventType);
+  if (ra !== rb) return ra > rb ? a : b;
+  // Prefer the later confirmation time when ranks tie.
+  return a.atMs >= b.atMs ? a : b;
+}
+
+function preferEnd(a: RawChairOpsEvent, b: RawChairOpsEvent): RawChairOpsEvent {
+  const ra = endRank(a.eventType);
+  const rb = endRank(b.eventType);
+  if (ra !== rb) return ra > rb ? a : b;
+  return a.atMs >= b.atMs ? a : b;
+}
 
 export type RawShiftOpsEvent = {
   id: string;
@@ -114,22 +159,59 @@ function reviewReasonFr(anomalyType: string | null): string {
   return 'Séance à vérifier';
 }
 
+function startNarration(chair: string, anomalyType: string | null | undefined): {
+  text: string;
+  icon: OpsIconKind;
+  severity: OpsSeverity;
+} {
+  const parts = (anomalyType ?? '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const late = parts.some((p) => p.includes('LATE'));
+  const noShift = parts.some((p) => p === 'NO_OPEN_SHIFT' || p.includes('NO_SHIFT'));
+
+  if (noShift && late) {
+    return {
+      text: `${chair} a démarré (confirmé en retard) — aucun shift n’était ouvert`,
+      icon: 'no_shift',
+      severity: 'problem',
+    };
+  }
+  if (noShift) {
+    return {
+      text: `${chair} a démarré mais aucun shift n’était ouvert`,
+      icon: 'no_shift',
+      severity: 'problem',
+    };
+  }
+  if (late) {
+    return {
+      text: `${chair} a démarré (confirmé en retard)`,
+      icon: 'ok',
+      severity: 'warning',
+    };
+  }
+  return { text: `${chair} a démarré`, icon: 'ok', severity: 'info' };
+}
+
 export function narrateChairEvent(ev: RawChairOpsEvent): OpsHistoryItem | null {
   const chair = ev.chairName || 'Fauteuil';
 
   switch (ev.eventType) {
     case 'START_DETECTED':
     case 'START_CONFIRMED':
-    case 'SESSION_STARTED':
-      // Prefer SESSION_STARTED; callers should dedupe.
+    case 'SESSION_STARTED': {
+      const narr = startNarration(chair, ev.anomalyType);
       return {
         id: ev.id,
         atMs: ev.atMs,
         chairName: chair,
-        text: `${chair} a démarré`,
-        icon: 'ok',
-        severity: 'info',
+        text: narr.text,
+        icon: narr.icon,
+        severity: narr.severity,
       };
+    }
 
     case 'SESSION_FINISHED':
     case 'END_CONFIRMED': {
@@ -273,8 +355,14 @@ export function narratePollerGap(ev: RawPollerGapOpsEvent): OpsHistoryItem {
 }
 
 /**
- * Deduplicate noisy chair events: keep SESSION_STARTED over START_*, SESSION_FINISHED over END_*.
- * Newest-first sort applied by caller after merge.
+ * Deduplicate noisy chair events for the owner feed.
+ *
+ * Prod writes START_DETECTED + START_CONFIRMED with sessionId=null, then
+ * SESSION_STARTED with the real session id — session-only grouping used to emit
+ * three identical « a démarré » lines. Cluster by chair + time as well.
+ *
+ * Stops: SESSION_FINISHED preferred over END_CONFIRMED (usually same sessionId).
+ * Wi-Fi: collapse rapid offline/online repeats on the same chair.
  */
 export function selectChairEventsForHistory(events: RawChairOpsEvent[]): RawChairOpsEvent[] {
   const bySession = new Map<string, RawChairOpsEvent[]>();
@@ -291,31 +379,96 @@ export function selectChairEventsForHistory(events: RawChairOpsEvent[]): RawChai
     }
   }
 
-  const picked: RawChairOpsEvent[] = [...standalone];
+  const picked: RawChairOpsEvent[] = [];
+
   for (const list of bySession.values()) {
-    const start =
-      list.find((e) => e.eventType === 'SESSION_STARTED') ??
-      list.find((e) => e.eventType === 'START_CONFIRMED') ??
-      list.find((e) => e.eventType === 'START_DETECTED');
-    const end =
-      list.find((e) => e.eventType === 'SESSION_FINISHED') ??
-      list.find((e) => e.eventType === 'END_CONFIRMED');
+    const start = list
+      .filter((e) => START_EVENT_TYPES.has(e.eventType))
+      .reduce<RawChairOpsEvent | null>((best, e) => (best ? preferStart(best, e) : e), null);
+    const end = list
+      .filter((e) => END_EVENT_TYPES.has(e.eventType))
+      .reduce<RawChairOpsEvent | null>((best, e) => (best ? preferEnd(best, e) : e), null);
     const others = list.filter(
       (e) =>
-        ![
-          'SESSION_STARTED',
-          'START_CONFIRMED',
-          'START_DETECTED',
-          'SESSION_FINISHED',
-          'END_CONFIRMED',
-          'LOW_POWER_DETECTED',
-          'POWER_RECOVERED',
-        ].includes(e.eventType),
+        !START_EVENT_TYPES.has(e.eventType) &&
+        !END_EVENT_TYPES.has(e.eventType) &&
+        e.eventType !== 'LOW_POWER_DETECTED' &&
+        e.eventType !== 'POWER_RECOVERED',
     );
     if (start) picked.push(start);
     if (end) picked.push(end);
     picked.push(...others);
   }
+
+  // Absorb orphan START_DETECTED / START_CONFIRMED into a nearby SESSION_STARTED
+  // on the same chair (they are written without sessionId in production).
+  const sessionStarts = picked.filter((e) => e.eventType === 'SESSION_STARTED');
+  const orphanStarts: RawChairOpsEvent[] = [];
+  const restStandalone: RawChairOpsEvent[] = [];
+
+  for (const ev of standalone) {
+    if (!START_EVENT_TYPES.has(ev.eventType)) {
+      restStandalone.push(ev);
+      continue;
+    }
+    const covered = sessionStarts.some(
+      (s) =>
+        chairKey(s) === chairKey(ev) && Math.abs(s.atMs - ev.atMs) <= START_CLUSTER_MS,
+    );
+    if (covered) continue;
+    orphanStarts.push(ev);
+  }
+
+  // Cluster remaining orphan starts on the same chair (false starts / missing SESSION_STARTED).
+  orphanStarts.sort((a, b) => a.atMs - b.atMs || a.id.localeCompare(b.id));
+  const startClusters: RawChairOpsEvent[] = [];
+  for (const ev of orphanStarts) {
+    const prev = startClusters[startClusters.length - 1];
+    if (
+      prev &&
+      chairKey(prev) === chairKey(ev) &&
+      Math.abs(ev.atMs - prev.atMs) <= START_CLUSTER_MS
+    ) {
+      startClusters[startClusters.length - 1] = preferStart(prev, ev);
+    } else {
+      startClusters.push(ev);
+    }
+  }
+  picked.push(...startClusters);
+
+  // Wi-Fi / other standalone: collapse rapid repeats per chair+type.
+  restStandalone.sort((a, b) => a.atMs - b.atMs || a.id.localeCompare(b.id));
+  const wifiKept: RawChairOpsEvent[] = [];
+  for (const ev of restStandalone) {
+    if (ev.eventType !== 'DEVICE_OFFLINE' && ev.eventType !== 'DEVICE_ONLINE') {
+      wifiKept.push(ev);
+      continue;
+    }
+    const prevIdx = [...wifiKept]
+      .map((e, i) => ({ e, i }))
+      .reverse()
+      .find(
+        ({ e }) => e.eventType === ev.eventType && chairKey(e) === chairKey(ev),
+      )?.i;
+    if (prevIdx != null) {
+      const prev = wifiKept[prevIdx]!;
+      if (Math.abs(ev.atMs - prev.atMs) <= WIFI_CLUSTER_MS) {
+        if (ev.eventType === 'DEVICE_OFFLINE') {
+          // Keep earliest offline in a flap.
+          continue;
+        }
+        // Keep latest online; preserve offlineSince from the earlier one if present.
+        wifiKept[prevIdx] = {
+          ...ev,
+          offlineSinceMs: prev.offlineSinceMs ?? ev.offlineSinceMs ?? null,
+        };
+        continue;
+      }
+    }
+    wifiKept.push(ev);
+  }
+  picked.push(...wifiKept);
+
   return picked;
 }
 

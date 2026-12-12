@@ -870,6 +870,8 @@ export interface OperationsHistoryItem {
   id: string;
   at: string;
   atMs: number;
+  /** YYYY-MM-DD in app business timezone (Africa/Casablanca). Prefer for day grouping. */
+  dayKey?: string;
   chairName: string | null;
   text: string;
   icon: OpsIconKind;
@@ -880,6 +882,7 @@ export interface OperationsHistoryResponse {
   ok: boolean;
   from: string;
   to: string;
+  timezone?: string;
   chairs: Array<{ id: string; name: string }>;
   items: OperationsHistoryItem[];
 }

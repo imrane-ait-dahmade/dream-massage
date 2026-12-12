@@ -3,7 +3,7 @@
  * Read-only aggregation of chair events, shifts, plan changes, reviews, poller gaps.
  */
 import { prisma } from '../../prisma';
-import { getTimezone, getDayBoundsUtc } from '../../utils/time';
+import { getTimezone, getDayBoundsUtc, getBusinessDate } from '../../utils/time';
 import {
   isValidBusinessDate,
   addCalendarDays,
@@ -50,9 +50,11 @@ export type OperationsHistoryQuery = {
 };
 
 export type OperationsHistoryResponse = {
-  items: Array<OpsHistoryItem & { at: string }>;
+  items: Array<OpsHistoryItem & { at: string; dayKey: string }>;
   from: string;
   to: string;
+  /** Business timezone used for dayKey / from-to bounds (e.g. Africa/Casablanca). */
+  timezone: string;
   chairs: Array<{ id: string; name: string }>;
 };
 
@@ -75,6 +77,7 @@ function toAmount(value: unknown): number | null {
 
 export class OperationsHistoryService {
   async list(query: OperationsHistoryQuery = {}): Promise<OperationsHistoryResponse> {
+    const tz = getTimezone();
     const { from, to, gte, lt } = resolveRange(query);
     const limit = Math.min(Math.max(query.limit ?? 200, 1), 500);
     const chairFilter = query.chairId ? { chairId: query.chairId } : {};
@@ -211,6 +214,7 @@ export class OperationsHistoryService {
     const rawChair: RawChairOpsEvent[] = chairEvents.map((ev) => ({
       id: ev.id,
       atMs: ev.createdAt.getTime(),
+      chairId: ev.chairId,
       chairName: chairNameById.get(ev.chairId) ?? ev.chairId.slice(0, 4),
       eventType: ev.eventType,
       message: ev.message,
@@ -310,10 +314,13 @@ export class OperationsHistoryService {
     return {
       from,
       to,
+      timezone: tz,
       chairs,
       items: sorted.map((item) => ({
         ...item,
         at: new Date(item.atMs).toISOString(),
+        // Group under the Casablanca (APP_TIMEZONE) calendar day, not UTC.
+        dayKey: getBusinessDate(tz, new Date(item.atMs)),
       })),
     };
   }
