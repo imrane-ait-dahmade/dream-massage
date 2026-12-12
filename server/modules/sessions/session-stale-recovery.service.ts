@@ -28,6 +28,8 @@ import {
   livePowerWatts,
   upsertChairMem,
 } from '../chairs/chair-runtime-cache';
+import { getCachedMaxSessionSeconds, refreshMaxSessionSeconds } from '../chairs/session-max-duration';
+import { shouldAttachOrphanSessionToShift } from '../shifts/shift-open-resolve.logic';
 
 export { buildChairDisableBlockedMessage };
 
@@ -68,6 +70,7 @@ async function buildCandidate(
     status: string;
     currentPowerWatts: number | null;
     maybeFinishedSince: Date | null;
+    lastSyncedAt?: Date | null;
     detectionConfigs: Array<{ stopThresholdWatts: number; stopConfirmSeconds: number }>;
   },
   session: {
@@ -91,6 +94,11 @@ async function buildCandidate(
     cfg?.stopConfirmSeconds ?? FALLBACK_CONFIG.stopConfirmSeconds,
   );
   const lastLow = await lastLowPowerEventMs(session.id);
+  const mem = getChairMem(chair.id);
+  const lastSyncedAtMs =
+    mem?.lastSyncedAt?.getTime() ??
+    chair.lastSyncedAt?.getTime() ??
+    null;
 
   return {
     sessionId: session.id,
@@ -101,9 +109,11 @@ async function buildCandidate(
     maybeFinishedSinceMs: chair.maybeFinishedSince?.getTime() ?? null,
     lowPowerDetectedAtMs: session.lowPowerDetectedAt?.getTime() ?? null,
     lastLowPowerEventMs: lastLow,
+    lastSyncedAtMs,
     currentPowerWatts: livePowerWatts(chair.id, chair.currentPowerWatts),
     stopThresholdWatts: stopThreshold,
     stopConfirmSeconds: stopConfirm,
+    maxSessionSeconds: getCachedMaxSessionSeconds(),
     nowMs,
     shiftId: session.shiftId,
     shiftStatus,
@@ -204,7 +214,7 @@ export async function recoverChairSession(
     chair,
     session,
     session.shift?.status ?? null,
-    openCount === 1,
+    openCount >= 1,
     nowMs,
   );
   const decision = evaluateStaleSessionRecovery(candidate);
@@ -250,7 +260,7 @@ export async function prepareChairForDisable(chairId: string): Promise<void> {
     chair,
     session,
     session.shift?.status ?? null,
-    openCount === 1,
+    openCount >= 1,
     nowMs,
   );
   const decision = evaluateStaleSessionRecovery(candidate);
@@ -294,6 +304,8 @@ export async function runStaleSessionRecovery(force = false): Promise<number> {
   }
   lastRecoveryAtMs = nowMs;
 
+  await refreshMaxSessionSeconds();
+
   const chairs = await prisma.chair.findMany({
     where: staleActiveChairWhere(),
     include: CHAIR_STALE_INCLUDE,
@@ -310,6 +322,71 @@ export async function runStaleSessionRecovery(force = false): Promise<number> {
     logger.info(`[stale-recovery] Recovered ${recovered} stale session(s)`);
   }
   return recovered;
+}
+
+/**
+ * When a shop shift opens, attach ACTIVE orphan sessions (shiftId null, typically
+ * NO_OPEN_SHIFT) to that shift so cash/prime can attribute them. Keeps the
+ * NO_OPEN_SHIFT anomaly for audit and adds ATTACHED_LATE.
+ */
+export async function attachOrphanSessionsToOpenShift(shiftId: string): Promise<number> {
+  const orphans = await prisma.chairSession.findMany({
+    where: { status: 'ACTIVE', shiftId: null },
+    select: { id: true, anomalyType: true, chairId: true },
+  });
+
+  let attached = 0;
+  for (const row of orphans) {
+    if (
+      !shouldAttachOrphanSessionToShift({
+        sessionShiftId: null,
+        sessionStatus: 'ACTIVE',
+        openShiftId: shiftId,
+      })
+    ) {
+      continue;
+    }
+    const anomalies = (row.anomalyType ?? '')
+      .split(',')
+      .map((a) => a.trim())
+      .filter(Boolean);
+    if (!anomalies.includes('NO_OPEN_SHIFT')) anomalies.push('NO_OPEN_SHIFT');
+    if (!anomalies.includes('ATTACHED_LATE')) anomalies.push('ATTACHED_LATE');
+
+    await prisma.$transaction(async (tx) => {
+      await tx.chairSession.update({
+        where: { id: row.id },
+        data: {
+          shiftId,
+          anomalyType: anomalies.join(','),
+        },
+        select: { id: true },
+      });
+      await tx.chairEvent.create({
+        data: {
+          chairId: row.chairId,
+          sessionId: row.id,
+          eventType: 'SESSION_ATTACHED_TO_SHIFT',
+          message: `Attached orphan session to shift ${shiftId.slice(-8)}`,
+        },
+        select: { id: true },
+      });
+    });
+
+    const mem = getChairMem(row.chairId);
+    if (mem?.session?.id === row.id) {
+      mem.session.anomalyType = anomalies.join(',');
+      upsertChairMem(mem);
+    }
+    attached++;
+  }
+
+  if (attached > 0) {
+    logger.info(
+      `[stale-recovery] Attached ${attached} orphan session(s) to shift ${shiftId.slice(-8)}`,
+    );
+  }
+  return attached;
 }
 
 /** Finalize MAYBE_FINISHED + low-power sessions tied to a shift before close. */

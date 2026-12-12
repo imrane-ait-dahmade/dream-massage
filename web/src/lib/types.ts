@@ -852,3 +852,35 @@ export interface CashMovementsResponse {
   total: number;
   totalPages: number;
 }
+
+/** Owner-only plain-French operations timeline. */
+export type OpsIconKind =
+  | 'ok'
+  | 'wifi'
+  | 'server'
+  | 'power'
+  | 'no_shift'
+  | 'review'
+  | 'shift'
+  | 'edit';
+
+export type OpsSeverity = 'info' | 'warning' | 'problem';
+
+export interface OperationsHistoryItem {
+  id: string;
+  at: string;
+  atMs: number;
+  chairName: string | null;
+  text: string;
+  icon: OpsIconKind;
+  severity: OpsSeverity;
+}
+
+export interface OperationsHistoryResponse {
+  ok: boolean;
+  from: string;
+  to: string;
+  chairs: Array<{ id: string; name: string }>;
+  items: OperationsHistoryItem[];
+}
+

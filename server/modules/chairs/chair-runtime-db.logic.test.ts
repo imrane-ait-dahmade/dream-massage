@@ -41,6 +41,8 @@ function chair(overrides: Partial<ChairMem> = {}): ChairMem {
     session: null,
     dirtyLive: false,
     startBlockReason: null,
+    pendingDetectedStartAt: null,
+    powerRecoveredSince: null,
     ...overrides,
   };
 }

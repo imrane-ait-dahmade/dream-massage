@@ -34,6 +34,14 @@ export function carryOverRuntimeState(prev: ChairMem | undefined, next: ChairMem
     next.startBlockReason = prev.startBlockReason;
   }
 
+  // Memory-only fields the DB does not store.
+  if (prev.pendingDetectedStartAt != null && next.pendingDetectedStartAt == null) {
+    next.pendingDetectedStartAt = prev.pendingDetectedStartAt;
+  }
+  if (prev.powerRecoveredSince != null && next.status === 'MAYBE_FINISHED') {
+    next.powerRecoveredSince = prev.powerRecoveredSince;
+  }
+
   if (next.session && prev.session && prev.session.id === next.session.id) {
     next.session.power = mergePowerAgg(prev.session.power, next.session.power);
     next.session.dirtyMetrics = prev.session.dirtyMetrics;

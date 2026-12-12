@@ -44,9 +44,11 @@ function matin14h55Candidate(overrides: Partial<StaleSessionCandidate> = {}): St
     maybeFinishedSinceMs: null,
     lowPowerDetectedAtMs: null,
     lastLowPowerEventMs: null,
+    lastSyncedAtMs: new Date('2026-09-06T14:02:00.000Z').getTime(),
     currentPowerWatts: 35,
     stopThresholdWatts: 5,
     stopConfirmSeconds: 180,
+    maxSessionSeconds: 40 * 60,
     nowMs: new Date('2026-09-06T14:02:00.000Z').getTime(), // 15:02
     shiftId: SHIFT_MATIN,
     shiftStatus: 'CLOSED',

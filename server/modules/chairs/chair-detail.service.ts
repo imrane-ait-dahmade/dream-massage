@@ -1,25 +1,19 @@
 import { prisma } from '../../prisma';
-import { elapsedSeconds } from '../../utils/time';
+import { elapsedSeconds, getBusinessDate, getDayBoundsUtc } from '../../utils/time';
 import { SESSION_OPERATIONAL_WHERE } from '../archive/archive-filters';
 import { getLiveChairFields } from './chair-runtime-cache';
 
-// ── Date helpers ──────────────────────────────────────────────────────────────
-// TODO: Replace with timezone-aware midnight using APP_TIMEZONE (Africa/Casablanca).
-// Currently uses local server clock midnight. If server runs in UTC, the Moroccan
-// day boundary is off by 1 hour (sessions between 00:00–01:00 Casablanca fall on
-// the wrong day). Add a getTimezone() call + Intl arithmetic once a TZ util exists.
+// ── Date helpers (business calendar in APP_TIMEZONE) ───────────────────────────
 
 function startOfToday(): Date {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
+  return getDayBoundsUtc(getBusinessDate()).start;
 }
 
 function startOfMonth(): Date {
-  const d = new Date();
-  d.setDate(1);
-  d.setHours(0, 0, 0, 0);
-  return d;
+  const today = getBusinessDate();
+  const [y, mo] = today.split('-').map(Number);
+  const first = `${y}-${String(mo).padStart(2, '0')}-01`;
+  return getDayBoundsUtc(first).start;
 }
 
 // ── UUID detection ─────────────────────────────────────────────────────────────

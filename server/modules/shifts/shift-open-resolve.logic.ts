@@ -24,11 +24,27 @@ export function buildShiftAlreadyOpenMessage(staffName: string, shiftTypeLabel: 
   return `Un shift est déjà actif : ${staffName} — ${shiftTypeLabel}.`;
 }
 
-/** When self-start is enabled, refuse financial ChairSession without exactly one OPEN shift. */
+/**
+ * Only block when attribution is ambiguous (multiple OPEN shifts).
+ * NO_OPEN_SHIFT must NEVER block: always create the session from the first
+ * detection and flag it — otherwise massages during shift gaps are shortened
+ * when the next shift opens and the chair is re-detected.
+ */
 export function shouldBlockFinancialSessionCreation(
   selfStartEnabled: boolean,
   resolved: OpenShiftResolveResult,
 ): boolean {
   if (!selfStartEnabled) return false;
-  return resolved.shiftId == null || resolved.anomalyType != null;
+  return resolved.anomalyType === 'MULTIPLE_OPEN_SHIFTS';
+}
+
+/** Orphan ACTIVE sessions (shiftId null) can be attached when a single shift opens. */
+export function shouldAttachOrphanSessionToShift(input: {
+  sessionShiftId: string | null;
+  sessionStatus: string;
+  openShiftId: string;
+}): boolean {
+  if (input.sessionStatus !== 'ACTIVE') return false;
+  if (input.sessionShiftId != null && input.sessionShiftId !== '') return false;
+  return input.openShiftId.length > 0;
 }

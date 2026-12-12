@@ -63,13 +63,15 @@ async function main() {
       maybeFinishedSinceMs: chair.maybeFinishedSince?.getTime() ?? null,
       lowPowerDetectedAtMs: session.lowPowerDetectedAt?.getTime() ?? null,
       lastLowPowerEventMs: lastLow,
+      lastSyncedAtMs: chair.lastSyncedAt?.getTime() ?? null,
       currentPowerWatts: chair.currentPowerWatts,
       stopThresholdWatts: stopThreshold,
       stopConfirmSeconds: stopConfirm,
+      maxSessionSeconds: 40 * 60,
       nowMs,
       shiftId: session.shiftId,
       shiftStatus: session.shift?.status ?? null,
-      hasOpenShopShift: openCount === 1,
+      hasOpenShopShift: openCount >= 1,
     };
 
     const decision = evaluateStaleSessionRecovery(candidate);
