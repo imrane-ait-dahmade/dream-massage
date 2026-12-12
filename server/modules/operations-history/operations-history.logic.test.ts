@@ -8,6 +8,7 @@ import {
   narrateShiftEvent,
   selectChairEventsForHistory,
 } from './operations-history.logic';
+import { getBusinessDate } from '../../utils/time';
 
 function testStartAndStop(): void {
   const start = narrateChairEvent({
@@ -19,6 +20,28 @@ function testStartAndStop(): void {
   });
   assert.equal(start?.text, 'F1 a démarré');
   assert.equal(start?.icon, 'ok');
+
+  const late = narrateChairEvent({
+    id: '1b',
+    atMs: 1,
+    chairName: 'F5',
+    eventType: 'SESSION_STARTED',
+    message: null,
+    anomalyType: 'LATE_DETECTION',
+  });
+  assert.equal(late?.text, 'F5 a démarré (confirmé en retard)');
+  assert.equal(late?.severity, 'warning');
+
+  const noShift = narrateChairEvent({
+    id: '1c',
+    atMs: 1,
+    chairName: 'F3',
+    eventType: 'SESSION_STARTED',
+    message: null,
+    anomalyType: 'NO_OPEN_SHIFT',
+  });
+  assert.equal(noShift?.text, 'F3 a démarré mais aucun shift n’était ouvert');
+  assert.equal(noShift?.icon, 'no_shift');
 
   const stop = narrateChairEvent({
     id: '2',
@@ -107,11 +130,56 @@ function testProblems(): void {
   assert.equal(noShift?.icon, 'no_shift');
 }
 
-function testDedupeAndSort(): void {
+/**
+ * Prod pattern: START_DETECTED + START_CONFIRMED without sessionId, SESSION_STARTED with sessionId.
+ * Owner must see a single « a démarré » line.
+ */
+function testProdTripleStartCollapse(): void {
+  const t0 = Date.parse('2026-12-12T18:06:11.252Z');
+  const t1 = Date.parse('2026-12-12T18:06:21.191Z');
+  const picked = selectChairEventsForHistory([
+    {
+      id: 'det',
+      atMs: t0,
+      chairId: 'c5',
+      chairName: 'F5',
+      eventType: 'START_DETECTED',
+      message: null,
+      sessionId: null,
+    },
+    {
+      id: 'conf',
+      atMs: t1,
+      chairId: 'c5',
+      chairName: 'F5',
+      eventType: 'START_CONFIRMED',
+      message: null,
+      sessionId: null,
+    },
+    {
+      id: 'start',
+      atMs: t1,
+      chairId: 'c5',
+      chairName: 'F5',
+      eventType: 'SESSION_STARTED',
+      message: null,
+      sessionId: 'sess-f5',
+    },
+  ]);
+  assert.equal(picked.length, 1);
+  assert.equal(picked[0]?.eventType, 'SESSION_STARTED');
+  assert.equal(picked[0]?.id, 'start');
+
+  const texts = picked.map((e) => narrateChairEvent(e)?.text);
+  assert.deepEqual(texts, ['F5 a démarré']);
+}
+
+function testDedupeStopsAndWifi(): void {
   const picked = selectChairEventsForHistory([
     {
       id: 'a',
       atMs: 1,
+      chairId: 'c1',
       chairName: 'F1',
       eventType: 'START_DETECTED',
       message: null,
@@ -120,6 +188,7 @@ function testDedupeAndSort(): void {
     {
       id: 'b',
       atMs: 2,
+      chairId: 'c1',
       chairName: 'F1',
       eventType: 'SESSION_STARTED',
       message: null,
@@ -128,6 +197,7 @@ function testDedupeAndSort(): void {
     {
       id: 'c',
       atMs: 3,
+      chairId: 'c1',
       chairName: 'F1',
       eventType: 'END_CONFIRMED',
       message: null,
@@ -136,6 +206,7 @@ function testDedupeAndSort(): void {
     {
       id: 'd',
       atMs: 4,
+      chairId: 'c1',
       chairName: 'F1',
       eventType: 'SESSION_FINISHED',
       message: null,
@@ -143,16 +214,54 @@ function testDedupeAndSort(): void {
       durationSeconds: 600,
       expectedAmount: 40,
     },
+    {
+      id: 'off1',
+      atMs: 100_000,
+      chairId: 'c2',
+      chairName: 'F2',
+      eventType: 'DEVICE_OFFLINE',
+      message: null,
+    },
+    {
+      id: 'off2',
+      atMs: 100_000 + 30_000,
+      chairId: 'c2',
+      chairName: 'F2',
+      eventType: 'DEVICE_OFFLINE',
+      message: null,
+    },
+    {
+      id: 'on1',
+      atMs: 200_000,
+      chairId: 'c2',
+      chairName: 'F2',
+      eventType: 'DEVICE_ONLINE',
+      message: null,
+      offlineSinceMs: 100_000,
+    },
   ]);
-  assert.equal(picked.length, 2);
+  assert.equal(picked.filter((e) => START_EVENT_OR_END(e)).length, 2);
   assert.ok(picked.some((e) => e.eventType === 'SESSION_STARTED'));
   assert.ok(picked.some((e) => e.eventType === 'SESSION_FINISHED'));
+  assert.equal(picked.filter((e) => e.eventType === 'DEVICE_OFFLINE').length, 1);
+  assert.equal(picked.filter((e) => e.eventType === 'DEVICE_OFFLINE')[0]?.id, 'off1');
+  assert.equal(picked.filter((e) => e.eventType === 'DEVICE_ONLINE').length, 1);
 
   const items = mergeAndSortOpsItems([
     { id: '1', atMs: 100, chairName: null, text: 'old', icon: 'ok', severity: 'info' },
     { id: '2', atMs: 200, chairName: null, text: 'new', icon: 'ok', severity: 'info' },
   ]);
   assert.equal(items[0]?.text, 'new');
+}
+
+function START_EVENT_OR_END(e: { eventType: string }): boolean {
+  return (
+    e.eventType === 'SESSION_STARTED' ||
+    e.eventType === 'SESSION_FINISHED' ||
+    e.eventType === 'START_DETECTED' ||
+    e.eventType === 'START_CONFIRMED' ||
+    e.eventType === 'END_CONFIRMED'
+  );
 }
 
 function testNoRawCodesInOutput(): void {
@@ -177,10 +286,20 @@ function testNoRawCodesInOutput(): void {
   }
 }
 
+function testCasablancaDayKey(): void {
+  // Pick an instant where Africa/Casablanca is UTC+1 in tzdata (late 2025).
+  // 23:58 UTC → 00:58 Casablanca next calendar day — must NOT use the UTC date.
+  const at = new Date('2025-12-11T23:58:00.000Z');
+  assert.equal(getBusinessDate('Africa/Casablanca', at), '2025-12-12');
+  assert.equal(at.toISOString().slice(0, 10), '2025-12-11');
+}
+
 testStartAndStop();
 testWifiGap();
 testShiftAndPlan();
 testProblems();
-testDedupeAndSort();
+testProdTripleStartCollapse();
+testDedupeStopsAndWifi();
 testNoRawCodesInOutput();
+testCasablancaDayKey();
 console.log('operations-history.logic.test.ts: ok');

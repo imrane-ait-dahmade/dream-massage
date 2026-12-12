@@ -21,14 +21,17 @@ export function getTimezone(): string {
   return env.APP_TIMEZONE;
 }
 
-/** YYYY-MM-DD in the configured business timezone. */
-export function getBusinessDate(tz: string = env.APP_TIMEZONE): string {
+/** YYYY-MM-DD in the configured business timezone for an instant (default: now). */
+export function getBusinessDate(
+  tz: string = env.APP_TIMEZONE,
+  at: Date = new Date(),
+): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date());
+  }).formatToParts(at);
   const y = parts.find((p) => p.type === 'year')?.value ?? '2000';
   const mo = parts.find((p) => p.type === 'month')?.value ?? '01';
   const d = parts.find((p) => p.type === 'day')?.value ?? '01';

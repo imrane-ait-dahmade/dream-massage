@@ -177,3 +177,45 @@ export function formatCashDH(amount: number): string {
     maximumFractionDigits: 2,
   })} DH`;
 }
+
+/**
+ * Calendar YYYY-MM-DD in the business timezone (Africa/Casablanca by default).
+ * Used for Historique day headings — must match displayed clock times, not UTC.
+ */
+export function businessDateYmd(
+  input: Date | string | number = new Date(),
+  timeZone: string = FALLBACK_TIME_ZONE,
+): string {
+  const ms =
+    input instanceof Date
+      ? input.getTime()
+      : typeof input === 'number'
+        ? input
+        : new Date(input).getTime();
+  if (!Number.isFinite(ms)) return '—';
+
+  const offset = offsetMinutesAt(ms);
+  if (offset != null) {
+    const shifted = new Date(ms + offset * 60_000);
+    const y = shifted.getUTCFullYear();
+    const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(shifted.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date(ms));
+    const y = parts.find((p) => p.type === 'year')?.value ?? '2000';
+    const mo = parts.find((p) => p.type === 'month')?.value ?? '01';
+    const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+    return `${y}-${mo}-${d}`;
+  } catch {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+}

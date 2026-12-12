@@ -18,14 +18,11 @@ import {
 import { AuthGuard } from '@/components/AuthGuard';
 import { getMe, getOperationsHistory, logout, type AuthUser } from '@/lib/api';
 import type { OperationsHistoryItem, OpsIconKind, OpsSeverity } from '@/lib/types';
-import { formatClockTime } from '@/lib/format';
+import { businessDateYmd, formatClockTime } from '@/lib/format';
 
-function todayLocalYmd(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+/** Today’s calendar date in Africa/Casablanca (matches server from/to bounds). */
+function todayBusinessYmd(): string {
+  return businessDateYmd(new Date());
 }
 
 function IconBadge({ icon, severity }: { icon: OpsIconKind; severity: OpsSeverity }) {
@@ -66,8 +63,8 @@ function IconBadge({ icon, severity }: { icon: OpsIconKind; severity: OpsSeverit
 function HistoriqueContent() {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [from, setFrom] = useState(todayLocalYmd);
-  const [to, setTo] = useState(todayLocalYmd);
+  const [from, setFrom] = useState(todayBusinessYmd);
+  const [to, setTo] = useState(todayBusinessYmd);
   const [chairId, setChairId] = useState('');
   const [chairs, setChairs] = useState<Array<{ id: string; name: string }>>([]);
   const [items, setItems] = useState<OperationsHistoryItem[]>([]);
@@ -106,7 +103,11 @@ function HistoriqueContent() {
     const groups: Array<{ label: string; rows: OperationsHistoryItem[] }> = [];
     const map = new Map<string, OperationsHistoryItem[]>();
     for (const item of items) {
-      const key = item.at.slice(0, 10);
+      // Prefer server dayKey (APP_TIMEZONE); fall back to Casablanca on the client.
+      const key =
+        item.dayKey && /^\d{4}-\d{2}-\d{2}$/.test(item.dayKey)
+          ? item.dayKey
+          : businessDateYmd(item.at);
       const list = map.get(key) ?? [];
       list.push(item);
       map.set(key, list);
