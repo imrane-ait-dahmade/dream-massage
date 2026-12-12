@@ -51,9 +51,10 @@ test('>1 OPEN → MULTIPLE_OPEN_SHIFTS, no silent pick', () => {
   assert.equal(r.anomalyType, 'MULTIPLE_OPEN_SHIFTS');
 });
 
-test('self-start blocks session when no open shift', () => {
+test('self-start does NOT block when no open shift (record + flag NO_OPEN_SHIFT)', () => {
   const r = resolveOpenShiftForSession([]);
-  assert.equal(shouldBlockFinancialSessionCreation(true, r), true);
+  assert.equal(r.anomalyType, 'NO_OPEN_SHIFT');
+  assert.equal(shouldBlockFinancialSessionCreation(true, r), false);
 });
 
 test('self-start allows session with one open shift', () => {
@@ -66,7 +67,7 @@ test('legacy mode allows session with NO_OPEN_SHIFT anomaly', () => {
   assert.equal(shouldBlockFinancialSessionCreation(false, r), false);
 });
 
-test('self-start blocks multiple open shifts', () => {
+test('self-start blocks only when multiple open shifts (ambiguous)', () => {
   const r = resolveOpenShiftForSession(['a', 'b']);
   assert.equal(shouldBlockFinancialSessionCreation(true, r), true);
 });

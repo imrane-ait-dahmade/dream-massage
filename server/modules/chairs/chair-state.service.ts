@@ -18,6 +18,17 @@ import {
   startBlockReasonFromShiftAnomaly,
 } from './chair-no-shift-block.logic';
 import {
+  decideMaybeFinishedTransition,
+  DEFAULT_STOP_CANCEL_SECONDS,
+  resolveSessionStartedAt,
+  shouldForceEndForMaxDuration,
+  shouldRecordBlockedEpisodeOnPowerDrop,
+} from './session-timing.logic';
+import {
+  getCachedMaxSessionSeconds,
+  refreshMaxSessionSeconds,
+} from './session-max-duration';
+import {
   bindSessionMem,
   clearSessionMem,
   getChairMem,
@@ -32,6 +43,7 @@ import {
 interface EffectiveConfig extends DetectionConfigMem {
   effectiveStartConfirmSeconds: number;
   effectiveStopConfirmSeconds: number;
+  effectiveStopCancelSeconds: number;
 }
 
 function toEffective(cfg: DetectionConfigMem): EffectiveConfig {
@@ -39,6 +51,9 @@ function toEffective(cfg: DetectionConfigMem): EffectiveConfig {
     ...cfg,
     effectiveStartConfirmSeconds: env.SIMULATION_FAST_MODE ? 5 : cfg.startConfirmSeconds,
     effectiveStopConfirmSeconds: env.SIMULATION_FAST_MODE ? 10 : cfg.stopConfirmSeconds,
+    effectiveStopCancelSeconds: env.SIMULATION_FAST_MODE
+      ? 5
+      : Math.max(cfg.startConfirmSeconds, DEFAULT_STOP_CANCEL_SECONDS),
   };
 }
 
@@ -61,6 +76,7 @@ export class ChairStateService {
     if (!isRuntimeHydrated()) {
       await hydrateRuntimeCache();
       usageMetrics.incr('dbReads');
+      void refreshMaxSessionSeconds(true);
     }
 
     let chair = getChairMem(chairId);
@@ -97,7 +113,21 @@ export class ChairStateService {
         reading.powerWatts,
         effective.startThresholdWatts,
       )) {
+        // Power dropped while blocked: optionally record the massage that ran without a shift.
+        const record = shouldRecordBlockedEpisodeOnPowerDrop({
+          pendingDetectedStartAtMs: chair.pendingDetectedStartAt?.getTime() ?? null,
+          powerWatts: reading.powerWatts,
+          startThresholdWatts: effective.startThresholdWatts,
+          minimumBillableSeconds: 180,
+          nowMs: now.getTime(),
+        });
         chair.startBlockReason = null;
+        if (record.record) {
+          await this._recordOrphanBlockedSession(chair, record.startedAtMs, record.endedAtMs, reading.powerWatts);
+          upsertChairMem(chair);
+          return 'MAYBE_FINISHED_TO_IDLE';
+        }
+        chair.pendingDetectedStartAt = null;
       } else if (shouldSuppressBusinessTransition(
         chair.startBlockReason,
         reading.powerWatts,
@@ -119,18 +149,70 @@ export class ChairStateService {
       }
     }
 
-    const kind = decideTransition({
-      status: chair.status,
-      powerWatts: reading.powerWatts,
-      isOnline: reading.isOnline,
-      startThresholdWatts: effective.startThresholdWatts,
-      stopThresholdWatts: effective.stopThresholdWatts,
-      startConfirmSeconds: effective.effectiveStartConfirmSeconds,
-      stopConfirmSeconds: effective.effectiveStopConfirmSeconds,
-      maybeActiveSinceMs: chair.maybeActiveSince?.getTime() ?? null,
-      maybeFinishedSinceMs: chair.maybeFinishedSince?.getTime() ?? null,
-      nowMs: now.getTime(),
-    });
+    // Max-duration safety net — ends flapping / stuck ACTIVE sessions.
+    if (
+      (chair.status === 'ACTIVE' || chair.status === 'MAYBE_FINISHED') &&
+      chair.session != null &&
+      reading.isOnline
+    ) {
+      const forced = shouldForceEndForMaxDuration({
+        startedAtMs: chair.session.startedAt.getTime(),
+        nowMs: now.getTime(),
+        maxSessionSeconds: getCachedMaxSessionSeconds(),
+      });
+      if (forced.force) {
+        chair.isOnline = true;
+        chair.lastSyncedAt = now;
+        chair.lastOnlineAt = now;
+        chair.currentPowerWatts = reading.powerWatts;
+        sampleSessionPower(chair, reading.powerWatts);
+        await this._endSession(chair, reading.powerWatts, now, {
+          endedAt: new Date(forced.endedAtMs),
+          recoveryReason: 'MAX_DURATION_EXCEEDED',
+        });
+        upsertChairMem(chair);
+        return 'MAYBE_FINISHED_TO_IDLE';
+      }
+    }
+
+    let kind: TransitionKind;
+    if (chair.status === 'MAYBE_FINISHED' && reading.isOnline && chair.maybeFinishedSince) {
+      const finish = decideMaybeFinishedTransition({
+        powerWatts: reading.powerWatts,
+        stopThresholdWatts: effective.stopThresholdWatts,
+        stopConfirmSeconds: effective.effectiveStopConfirmSeconds,
+        stopCancelSeconds: effective.effectiveStopCancelSeconds,
+        maybeFinishedSinceMs: chair.maybeFinishedSince.getTime(),
+        powerRecoveredSinceMs: chair.powerRecoveredSince?.getTime() ?? null,
+        nowMs: now.getTime(),
+      });
+      if (finish === 'TRACK_RECOVERY') {
+        chair.powerRecoveredSince = now;
+        kind = 'NONE';
+      } else if (finish === 'CLEAR_RECOVERY') {
+        chair.powerRecoveredSince = null;
+        kind = 'NONE';
+      } else if (finish === 'MAYBE_FINISHED_TO_ACTIVE') {
+        kind = 'MAYBE_FINISHED_TO_ACTIVE';
+      } else if (finish === 'MAYBE_FINISHED_TO_IDLE') {
+        kind = 'MAYBE_FINISHED_TO_IDLE';
+      } else {
+        kind = 'NONE';
+      }
+    } else {
+      kind = decideTransition({
+        status: chair.status,
+        powerWatts: reading.powerWatts,
+        isOnline: reading.isOnline,
+        startThresholdWatts: effective.startThresholdWatts,
+        stopThresholdWatts: effective.stopThresholdWatts,
+        startConfirmSeconds: effective.effectiveStartConfirmSeconds,
+        stopConfirmSeconds: effective.effectiveStopConfirmSeconds,
+        maybeActiveSinceMs: chair.maybeActiveSince?.getTime() ?? null,
+        maybeFinishedSinceMs: chair.maybeFinishedSince?.getTime() ?? null,
+        nowMs: now.getTime(),
+      });
+    }
 
     // ── Offline ──────────────────────────────────────────────────────────────
     if (kind === 'OFFLINE') {
@@ -271,6 +353,7 @@ export class ChairStateService {
 
     chair.status = 'MAYBE_FINISHED';
     chair.maybeFinishedSince = now;
+    chair.powerRecoveredSince = null;
     chair.stateChangedAt = now;
 
     lastTickDbWrites += 3;
@@ -278,7 +361,13 @@ export class ChairStateService {
     await prisma.$transaction(async (tx) => {
       await tx.chairSession.update({
         where: { id: session.id },
-        data: { minPowerWatts: newMin, maxPowerWatts: newMax },
+        data: {
+          minPowerWatts: newMin,
+          maxPowerWatts: newMax,
+          // Persist end-candidate immediately so crash/night-stop recovery
+          // can finalize at this instant instead of inventing "now".
+          lowPowerDetectedAt: now,
+        },
         select: { id: true },
       });
       await tx.chair.update({
@@ -315,22 +404,43 @@ export class ChairStateService {
     const sessionId = chair.session?.id ?? null;
     chair.status = 'ACTIVE';
     chair.maybeFinishedSince = null;
+    chair.powerRecoveredSince = null;
     chair.stateChangedAt = now;
-    lastTickDbWrites += 2;
-    usageMetrics.incr('dbWrites', 2);
-    await prisma.chair.update({
-      where: { id: chair.id },
-      data: {
-        status: 'ACTIVE',
-        maybeFinishedSince: null,
-        stateChangedAt: now,
-        currentPowerWatts: powerWatts,
-        isOnline: true,
-        lastSyncedAt: now,
-      },
-      select: { id: true },
+    lastTickDbWrites += 3;
+    usageMetrics.incr('dbWrites', 3);
+    await prisma.$transaction(async (tx) => {
+      if (sessionId) {
+        await tx.chairSession.update({
+          where: { id: sessionId },
+          data: { lowPowerDetectedAt: null },
+          select: { id: true },
+        });
+      }
+      await tx.chair.update({
+        where: { id: chair.id },
+        data: {
+          status: 'ACTIVE',
+          maybeFinishedSince: null,
+          stateChangedAt: now,
+          currentPowerWatts: powerWatts,
+          isOnline: true,
+          lastSyncedAt: now,
+        },
+        select: { id: true },
+      });
+      await tx.chairEvent.create({
+        data: {
+          chairId: chair.id,
+          sessionId,
+          eventType: 'POWER_RECOVERED',
+          fromStatus: 'MAYBE_FINISHED',
+          toStatus: 'ACTIVE',
+          powerWatts,
+          createdAt: now,
+        },
+        select: { id: true },
+      });
     });
-    await this._event(chair.id, sessionId, 'POWER_RECOVERED', 'MAYBE_FINISHED', 'ACTIVE', powerWatts, null, now);
     logger.info(`[state-machine] ${chair.name}: MAYBE_FINISHED → ACTIVE (recovered ${powerWatts.toFixed(1)}W)`);
   }
 
@@ -389,6 +499,8 @@ export class ChairStateService {
     const shiftResolved = { shiftId: resolvedShiftId, anomalyType: shiftAnomaly };
 
     if (shouldBlockFinancialSessionCreation(env.SELF_START_SHIFT_ENABLED, shiftResolved)) {
+      // Preserve the first detection so a later shift-open does not rebase startedAt.
+      chair.pendingDetectedStartAt = chair.pendingDetectedStartAt ?? maybeActiveSince;
       chair.status = 'IDLE';
       chair.maybeActiveSince = null;
       chair.startBlockReason = startBlockReasonFromShiftAnomaly(shiftAnomaly);
@@ -421,11 +533,21 @@ export class ChairStateService {
         msg,
         now,
       );
-      logger.warn(`[state-machine] ${chair.name}: start blocked — ${msg}`);
+      logger.warn(
+        `[state-machine] ${chair.name}: start blocked — ${msg} ` +
+          `(pendingStart=${chair.pendingDetectedStartAt?.toISOString() ?? 'none'})`,
+      );
       return;
     }
 
     const anomalyType: string | null = shiftAnomaly;
+    const startedAtMs = resolveSessionStartedAt({
+      pendingDetectedStartAtMs: chair.pendingDetectedStartAt?.getTime() ?? null,
+      maybeActiveSinceMs: maybeActiveSince.getTime(),
+      confirmedAtMs: now.getTime(),
+    });
+    const startedAt = new Date(startedAtMs);
+    chair.pendingDetectedStartAt = null;
 
     lastTickDbWrites += 4;
     usageMetrics.incr('dbWrites', 4);
@@ -436,9 +558,9 @@ export class ChairStateService {
           // shiftId set once at start — never updated on finalize/recovery/plan-change.
           shiftId: resolvedShiftId ?? null,
           status: 'ACTIVE',
-          detectedStartAt: maybeActiveSince,
+          detectedStartAt: startedAt,
           confirmedStartAt: now,
-          startedAt: maybeActiveSince,
+          startedAt,
           startPowerWatts: powerWatts,
           minPowerWatts: powerWatts,
           maxPowerWatts: powerWatts,
@@ -520,7 +642,12 @@ export class ChairStateService {
     }
   }
 
-  private async _endSession(chair: ChairMem, powerWatts: number, now: Date): Promise<void> {
+  private async _endSession(
+    chair: ChairMem,
+    powerWatts: number,
+    now: Date,
+    opts?: { endedAt?: Date; recoveryReason?: string },
+  ): Promise<void> {
     let session = chair.session;
     if (!session) {
       usageMetrics.incr('dbReads');
@@ -574,6 +701,7 @@ export class ChairStateService {
     }
 
     const maybeFinishedSince = chair.maybeFinishedSince ?? now;
+    const endedAt = opts?.endedAt ?? maybeFinishedSince;
     const avg =
       session.power.count > 0
         ? Math.round((session.power.sum / session.power.count) * 100) / 100
@@ -586,7 +714,7 @@ export class ChairStateService {
       chairId: chair.id,
       chairName: chair.name,
       startedAt: session.startedAt,
-      endedAt: maybeFinishedSince,
+      endedAt,
       confirmedEndAt: now,
       lowPowerDetectedAt: maybeFinishedSince,
       endPowerWatts: powerWatts,
@@ -594,13 +722,71 @@ export class ChairStateService {
       maxPowerWatts: session.power.max,
       avgPowerWatts: avg,
       existingAnomalyType: session.anomalyType,
+      recoveryReason: opts?.recoveryReason ?? null,
     });
 
     chair.status = 'IDLE';
     chair.maybeFinishedSince = null;
     chair.maybeActiveSince = null;
+    chair.powerRecoveredSince = null;
+    chair.pendingDetectedStartAt = null;
     chair.stateChangedAt = now;
     clearSessionMem(chair);
+  }
+
+  /** Massage ran while self-start blocked (no shift); record as NO_OPEN_SHIFT orphan. */
+  private async _recordOrphanBlockedSession(
+    chair: ChairMem,
+    startedAtMs: number,
+    endedAtMs: number,
+    endPowerWatts: number,
+  ): Promise<void> {
+    const startedAt = new Date(startedAtMs);
+    const endedAt = new Date(endedAtMs);
+    lastTickDbWrites += 3;
+    usageMetrics.incr('dbWrites', 3);
+    const created = await prisma.chairSession.create({
+      data: {
+        chairId: chair.id,
+        shiftId: null,
+        status: 'ACTIVE',
+        detectedStartAt: startedAt,
+        confirmedStartAt: startedAt,
+        startedAt,
+        startPowerWatts: endPowerWatts,
+        minPowerWatts: endPowerWatts,
+        maxPowerWatts: endPowerWatts,
+        anomalyType: 'NO_OPEN_SHIFT',
+        lowPowerDetectedAt: endedAt,
+      },
+      select: { id: true, startedAt: true, anomalyType: true },
+    });
+    await finalizeActiveSession({
+      sessionId: created.id,
+      chairId: chair.id,
+      chairName: chair.name,
+      startedAt: created.startedAt,
+      endedAt,
+      confirmedEndAt: endedAt,
+      lowPowerDetectedAt: endedAt,
+      endPowerWatts,
+      minPowerWatts: endPowerWatts,
+      maxPowerWatts: endPowerWatts,
+      avgPowerWatts: endPowerWatts,
+      existingAnomalyType: created.anomalyType,
+      recoveryReason: 'BLOCKED_EPISODE_COMPLETED',
+      skipCashSync: true,
+    });
+    chair.pendingDetectedStartAt = null;
+    chair.status = 'IDLE';
+    chair.maybeActiveSince = null;
+    chair.maybeFinishedSince = null;
+    chair.currentSessionId = null;
+    clearSessionMem(chair);
+    logger.info(
+      `[state-machine] ${chair.name}: recorded blocked episode as NO_OPEN_SHIFT ` +
+        `(${Math.floor((endedAtMs - startedAtMs) / 1000)}s)`,
+    );
   }
 
   private async _handleOffline(chair: ChairMem, now: Date): Promise<void> {

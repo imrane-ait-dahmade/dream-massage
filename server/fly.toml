@@ -9,6 +9,9 @@ primary_region = "iad"
 [env]
   PORT = "8080"
   NODE_ENV = "production"
+  # Business calendar / auto-shift windows. If a Fly secret sets APP_TIMEZONE=UTC,
+  # unset or override it — UTC shifts session day counts and shop open/close by up to 1h.
+  APP_TIMEZONE = "Africa/Casablanca"
   # Neon Free-plan controls: avoid DB touches more often than ~5 min idle,
   # or compute never suspends. Secrets stay in `fly secrets`.
   SYNC_INTERVAL_MS = "5000"
@@ -20,6 +23,8 @@ primary_region = "iad"
   DASHBOARD_META_CACHE_TTL_MS = "1800000"
   DB_ERROR_BACKOFF_MAX_MS = "60000"
   AUTO_SHIFT_CHECK_INTERVAL_MS = "1800000"
+  # DB-backed stale session watchdog (survives restarts; not an in-memory timer).
+  SESSION_WATCHDOG_INTERVAL_MS = "60000"
 
 [deploy]
   release_command = "npx prisma migrate deploy"

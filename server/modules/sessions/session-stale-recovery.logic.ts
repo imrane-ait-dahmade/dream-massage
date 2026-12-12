@@ -15,9 +15,13 @@ export type StaleSessionCandidate = {
   maybeFinishedSinceMs: number | null;
   lowPowerDetectedAtMs: number | null;
   lastLowPowerEventMs: number | null;
+  /** Last time the runtime observed this chair (DB or memory). */
+  lastSyncedAtMs: number | null;
   currentPowerWatts: number | null;
   stopThresholdWatts: number;
   stopConfirmSeconds: number;
+  /** Hard wall-clock cap (plan max + grace + buffer). null = disabled. */
+  maxSessionSeconds: number | null;
   nowMs: number;
   shiftId: string | null;
   shiftStatus: string | null;
@@ -46,8 +50,35 @@ export function resolveReliableEndMs(c: StaleSessionCandidate): number | null {
   return null;
 }
 
+/**
+ * After a server gap (Fly night stop, crash, deploy), an ACTIVE chair that is now
+ * low-power would otherwise re-enter MAYBE_FINISHED at "now" and bill overnight.
+ * Prefer lastSyncedAt as endedAt — slightly short is better than multi-hour inflation.
+ */
+export function resolveSyncGapEndMs(c: StaleSessionCandidate): number | null {
+  if (c.lastSyncedAtMs == null) return null;
+  if (c.lastSyncedAtMs < c.startedAtMs) return null;
+  const gapSec = (c.nowMs - c.lastSyncedAtMs) / 1000;
+  if (gapSec < c.stopConfirmSeconds) return null;
+  return c.lastSyncedAtMs;
+}
+
 export function evaluateStaleSessionRecovery(c: StaleSessionCandidate): StaleRecoveryDecision {
   if (c.sessionStatus !== 'ACTIVE') return { action: 'none' };
+
+  // Hard cap always wins — even if the chair still draws high power (flapping / stuck).
+  if (c.maxSessionSeconds != null && c.maxSessionSeconds > 0) {
+    const elapsedSec = (c.nowMs - c.startedAtMs) / 1000;
+    if (elapsedSec >= c.maxSessionSeconds) {
+      const cappedEnd = c.startedAtMs + c.maxSessionSeconds * 1000;
+      const reliable = resolveReliableEndMs(c);
+      const endedAtMs =
+        reliable != null && reliable >= c.startedAtMs && reliable <= cappedEnd
+          ? reliable
+          : cappedEnd;
+      return { action: 'finalize', endedAtMs, reason: 'MAX_DURATION_EXCEEDED' };
+    }
+  }
 
   // Cross-shift: real massage on historical shift — not stale (even if shift is CLOSED).
   if (
@@ -78,6 +109,22 @@ export function evaluateStaleSessionRecovery(c: StaleSessionCandidate): StaleRec
           elapsedSec > c.stopConfirmSeconds + 60
             ? 'STALE_MAYBE_FINISHED'
             : 'MAYBE_FINISHED_DEBOUNCE_ELAPSED',
+      };
+    }
+  }
+
+  // ACTIVE (or OFFLINE-with-session) after a sync gap: chair is low-power now, but we
+  // were not polling long enough for a normal stopConfirm. Cap end at lastSyncedAt.
+  if (
+    (c.chairStatus === 'ACTIVE' || c.chairStatus === 'OFFLINE') &&
+    lowPower
+  ) {
+    const gapEndMs = resolveSyncGapEndMs(c);
+    if (gapEndMs != null) {
+      return {
+        action: 'finalize',
+        endedAtMs: gapEndMs,
+        reason: 'STALE_ACTIVE_AFTER_SYNC_GAP',
       };
     }
   }

@@ -40,9 +40,11 @@ function f1ProductionCandidate(nowMs: number): StaleSessionCandidate {
     maybeFinishedSinceMs: maybeFinished,
     lowPowerDetectedAtMs: maybeFinished,
     lastLowPowerEventMs: maybeFinished,
+    lastSyncedAtMs: maybeFinished,
     currentPowerWatts: 1.85,
     stopThresholdWatts: 5,
     stopConfirmSeconds: 180,
+    maxSessionSeconds: null, // exercise MAYBE_FINISHED path, not max-duration
     nowMs,
     shiftId: null,
     shiftStatus: null,
@@ -61,9 +63,11 @@ function f2ProductionCandidate(nowMs: number): StaleSessionCandidate {
     maybeFinishedSinceMs: maybeFinished,
     lowPowerDetectedAtMs: maybeFinished,
     lastLowPowerEventMs: maybeFinished,
+    lastSyncedAtMs: maybeFinished,
     currentPowerWatts: 1.92,
     stopThresholdWatts: 5,
     stopConfirmSeconds: 180,
+    maxSessionSeconds: null,
     nowMs,
     shiftId: null,
     shiftStatus: null,
@@ -99,6 +103,8 @@ function minimalChairMem(overrides: Record<string, unknown> & { id: string; name
     session: { id: 'sess-1', startedAt: new Date(), anomalyType: null, power: {}, dirtyMetrics: false },
     dirtyLive: false,
     startBlockReason: 'NO_OPEN_SHIFT' as const,
+    pendingDetectedStartAt: null,
+    powerRecoveredSince: null,
     ...overrides,
   };
 }

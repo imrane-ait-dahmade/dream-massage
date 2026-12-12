@@ -7,6 +7,7 @@ import {
   evaluateStaleSessionRecovery,
   isBlockingActiveSession,
   resolveReliableEndMs,
+  resolveSyncGapEndMs,
   countBlockingSessions,
   matchesStaleRecoveryScan,
   shouldSkipCashSyncOnSessionFinalize,
@@ -34,9 +35,11 @@ const BASE: StaleSessionCandidate = {
   maybeFinishedSinceMs: Date.now() - 200_000,
   lowPowerDetectedAtMs: null,
   lastLowPowerEventMs: null,
+  lastSyncedAtMs: Date.now() - 200_000,
   currentPowerWatts: 2,
   stopThresholdWatts: 5,
   stopConfirmSeconds: 180,
+  maxSessionSeconds: null,
   nowMs: Date.now(),
   shiftId: null,
   shiftStatus: 'CLOSED',
@@ -158,6 +161,100 @@ test('linked CLOSED shift session is not treated as orphan when shop closed', ()
   assert.equal(d.action, 'finalize');
   if (d.action === 'finalize') {
     assert.notEqual(d.reason, 'ORPHAN_AFTER_SHIFT_CLOSE');
+  }
+});
+
+test('ACTIVE + low power after sync gap finalizes at lastSyncedAt (not now)', () => {
+  const nowMs = Date.now();
+  const startedAtMs = nowMs - 10 * 3_600_000;
+  const lastSyncedAtMs = nowMs - 8 * 3_600_000; // last seen ~8h ago (overnight stop)
+  const c: StaleSessionCandidate = {
+    ...BASE,
+    chairStatus: 'ACTIVE',
+    sessionStatus: 'ACTIVE',
+    startedAtMs,
+    maybeFinishedSinceMs: null,
+    lowPowerDetectedAtMs: null,
+    lastLowPowerEventMs: null,
+    lastSyncedAtMs,
+    currentPowerWatts: 1.5,
+    stopConfirmSeconds: 180,
+    nowMs,
+    shiftId: 'shift-soir',
+    shiftStatus: 'CLOSED',
+    hasOpenShopShift: false,
+  };
+  assert.equal(resolveSyncGapEndMs(c), lastSyncedAtMs);
+  const d = evaluateStaleSessionRecovery(c);
+  assert.equal(d.action, 'finalize');
+  if (d.action === 'finalize') {
+    assert.equal(d.endedAtMs, lastSyncedAtMs);
+    assert.equal(d.reason, 'STALE_ACTIVE_AFTER_SYNC_GAP');
+  }
+});
+
+test('ACTIVE + low power without sync gap does not finalize via gap rule', () => {
+  const nowMs = Date.now();
+  const c: StaleSessionCandidate = {
+    ...BASE,
+    chairStatus: 'ACTIVE',
+    maybeFinishedSinceMs: null,
+    lowPowerDetectedAtMs: null,
+    lastLowPowerEventMs: null,
+    lastSyncedAtMs: nowMs - 30_000, // 30s ago < stopConfirm
+    currentPowerWatts: 2,
+    stopConfirmSeconds: 180,
+    nowMs,
+    shiftId: 'shift-1',
+    hasOpenShopShift: true,
+  };
+  assert.equal(resolveSyncGapEndMs(c), null);
+  assert.equal(evaluateStaleSessionRecovery(c).action, 'none');
+});
+
+test('ACTIVE + high power after sync gap stays none (real massage)', () => {
+  const nowMs = Date.now();
+  const c: StaleSessionCandidate = {
+    ...BASE,
+    chairStatus: 'ACTIVE',
+    startedAtMs: nowMs - 10 * 60_000,
+    maybeFinishedSinceMs: null,
+    lastSyncedAtMs: nowMs - 8 * 3_600_000,
+    currentPowerWatts: 40,
+    nowMs,
+    shiftId: 'shift-1',
+    hasOpenShopShift: true,
+    maxSessionSeconds: 40 * 60,
+  };
+  assert.equal(evaluateStaleSessionRecovery(c).action, 'none');
+});
+
+test('ACTIVE past maxSessionSeconds force-ends even with high power', () => {
+  const nowMs = Date.now();
+  const startedAtMs = nowMs - 45 * 60_000;
+  const maxSessionSeconds = 40 * 60;
+  const c: StaleSessionCandidate = {
+    ...BASE,
+    chairStatus: 'ACTIVE',
+    sessionStatus: 'ACTIVE',
+    startedAtMs,
+    maybeFinishedSinceMs: null,
+    lowPowerDetectedAtMs: null,
+    lastLowPowerEventMs: null,
+    lastSyncedAtMs: nowMs - 5_000,
+    currentPowerWatts: 55,
+    stopConfirmSeconds: 15,
+    maxSessionSeconds,
+    nowMs,
+    shiftId: 'shift-1',
+    shiftStatus: 'OPEN',
+    hasOpenShopShift: true,
+  };
+  const d = evaluateStaleSessionRecovery(c);
+  assert.equal(d.action, 'finalize');
+  if (d.action === 'finalize') {
+    assert.equal(d.reason, 'MAX_DURATION_EXCEEDED');
+    assert.equal(d.endedAtMs, startedAtMs + maxSessionSeconds * 1000);
   }
 });
 

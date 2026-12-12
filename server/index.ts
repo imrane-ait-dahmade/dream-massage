@@ -18,7 +18,9 @@ import {
   getSimulationTick,
 } from './jobs/mock-realtime.job';
 import { startAutoShiftJob, stopAutoShiftJob } from './jobs/auto-shift.job';
+import { startSessionWatchdog, stopSessionWatchdog } from './jobs/session-watchdog.job';
 import { runAutoShiftCheck } from './modules/shifts/auto-shift.service';
+import { runStaleSessionRecovery } from './modules/sessions/session-stale-recovery.service';
 import { processSimulationTick } from './jobs/fake-power-simulation.job';
 import { shellyService, isShellyConfigured, getMissingFields } from './modules/shelly/shelly.service';
 import { corsOriginFn } from './config/cors';
@@ -377,6 +379,20 @@ function handleAutoShiftTrigger(_req: Request, res: Response): void {
 
 app.post('/internal/jobs/auto-shift', requireCronSecret, handleAutoShiftTrigger);
 
+/** Finalize recoverable stale ACTIVE sessions (night stop / ops repair). */
+app.post('/internal/jobs/stale-session-recovery', requireCronSecret, (_req, res) => {
+  runStaleSessionRecovery(true)
+    .then((recovered) => {
+      dashboardService.invalidateCache();
+      homeDashboardService.invalidateCache();
+      res.json({ ok: true, recovered });
+    })
+    .catch((err: unknown) => {
+      logger.error('[stale-recovery] External trigger failed:', String(err));
+      res.status(500).json({ ok: false, error: 'Internal server error' });
+    });
+});
+
 // Legacy path — kept for existing GitHub workflow during migration.
 app.post('/api/shifts/automation/run', requireCronSecret, handleAutoShiftTrigger);
 
@@ -410,6 +426,13 @@ httpServer.listen(PORT, '0.0.0.0', () => {
   logger.info('Dream Massage realtime server started');
   logger.info(`  Port       : ${PORT}`);
   logger.info(`  Mode       : ${env.NODE_ENV}`);
+  logger.info(`  Timezone   : ${getTimezone()}`);
+  if (env.NODE_ENV === 'production' && getTimezone() === 'UTC') {
+    logger.warn(
+      '[server] APP_TIMEZONE is UTC — expected Africa/Casablanca. ' +
+        'Check `fly secrets` (secrets override fly.toml [env]).',
+    );
+  }
   logger.info(`  CORS       : ${env.FRONTEND_ORIGIN} + any localhost:* in dev`);
   const activeSource = getActiveSource();
   logger.info(`  simulationEnabled : ${env.SIMULATION_ENABLED}${env.SIMULATION_FAST_MODE ? ' (fast-mode)' : ''}`);
@@ -427,17 +450,25 @@ httpServer.listen(PORT, '0.0.0.0', () => {
   logger.info('─────────────────────────────────────────');
   startRealtimeJob(io);
   startAutoShiftJob();
+  startSessionWatchdog();
 });
 
 function shutdown(signal: string): void {
   logger.info(`[server] ${signal} — shutting down`);
   stopRealtimeJob();
   stopAutoShiftJob();
+  stopSessionWatchdog();
   setTimeout(() => {
     logger.warn('[server] Forced exit after timeout');
     process.exit(1);
-  }, 5000);
-  flushRuntimeState()
+  }, 15_000);
+  // Finalize recoverable MAYBE_FINISHED sessions before the process dies so
+  // night stops / deploys do not leave ACTIVE rows that inflate overnight.
+  runStaleSessionRecovery(true)
+    .catch((err: unknown) => {
+      logger.warn(`[server] Stale recovery on shutdown failed: ${String(err)}`);
+    })
+    .then(() => flushRuntimeState())
     .catch((err: unknown) => {
       logger.warn(`[server] Runtime flush on shutdown failed: ${String(err)}`);
     })

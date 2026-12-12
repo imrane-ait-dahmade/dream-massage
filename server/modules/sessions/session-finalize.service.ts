@@ -59,7 +59,12 @@ export async function finalizeActiveSession(
   const pricing = await pricingService.calculateSessionPrice(durationSeconds);
   let mergedAnomaly = mergeAnomalyTypes(input.existingAnomalyType ?? null, pricing.anomalyType);
   if (input.recoveryReason) {
+    // Always stamp STALE_RECOVERY plus the specific reason (e.g. MAX_DURATION_EXCEEDED)
+    // so the dashboard can show a clear, non-silent flag.
     mergedAnomaly = mergeAnomalyTypes(mergedAnomaly, 'STALE_RECOVERY');
+    if (input.recoveryReason !== 'STALE_RECOVERY') {
+      mergedAnomaly = mergeAnomalyTypes(mergedAnomaly, input.recoveryReason);
+    }
   }
 
   const avg =

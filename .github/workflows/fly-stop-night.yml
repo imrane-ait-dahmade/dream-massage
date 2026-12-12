@@ -4,21 +4,27 @@ name: Fly - Stop night
 # periodically overnight in case `auto_start_machines = true` (fly.toml)
 # let it wake back up from incoming traffic. Fly.io only bills while a
 # machine is running, so these extra stops cut overnight cost.
-# GitHub Actions cron is always UTC. Morocco is UTC+1 year-round (no DST
-# since 2018), except for a fixed clock pause during Ramadan when it aligns
-# with UTC+0.
-# 23:45 Morocco = 22:45 UTC
-# 02:00 Morocco = 01:00 UTC
-# 04:00 Morocco = 03:00 UTC
+#
+# IMPORTANT: use Africa/Casablanca (not hard-coded UTC). Morocco is usually
+# UTC+1, but switches to UTC+0 during Ramadan — a fixed "45 22 * * *" cron
+# then stops the app an hour before shop close and leaves ACTIVE sessions
+# hanging until morning (inflated durations / wrong session counts).
+#
+# 00:00 Morocco = after 23:45 shop close + stopConfirm (~3 min) buffer.
+# 02:00 / 04:00 = re-stop if traffic woke the machine.
 on:
   schedule:
-    - cron: "45 22 * * *"
-    - cron: "0 1 * * *"
-    - cron: "0 3 * * *"
+    - cron: "0 0 * * *"
+      timezone: "Africa/Casablanca"
+    - cron: "0 2 * * *"
+      timezone: "Africa/Casablanca"
+    - cron: "0 4 * * *"
+      timezone: "Africa/Casablanca"
   workflow_dispatch: {}
 
 env:
   FLY_APP: dream-massage
+  PROD_URL: https://dream-massage.fly.dev
   RUNNING_STATE: started
 
 jobs:
@@ -45,6 +51,32 @@ jobs:
             sudo apt-get update -y
             sudo apt-get install -y jq
           fi
+
+      - name: Finalize recoverable stale sessions before stop
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SHIFT_AUTOMATION_SECRET: ${{ secrets.SHIFT_AUTOMATION_SECRET }}
+        run: |
+          set +e
+          SECRET="${CRON_SECRET:-$SHIFT_AUTOMATION_SECRET}"
+          if [ -z "$SECRET" ]; then
+            echo "::warning::CRON_SECRET not set — skipping stale-session recovery before stop."
+            exit 0
+          fi
+          URL="${PROD_URL}/internal/jobs/stale-session-recovery"
+          echo "==> POST $URL"
+          HTTP=$(curl -sS -o /tmp/stale-recovery.json -w "%{http_code}" \
+            --connect-timeout 20 --max-time 60 \
+            -X POST -H "Authorization: Bearer ${SECRET}" \
+            -H "Content-Type: application/json" \
+            "$URL")
+          BODY=$(cat /tmp/stale-recovery.json 2>/dev/null || echo "{}")
+          echo "HTTP status : $HTTP"
+          echo "Response    : $BODY"
+          if [ "$HTTP" != "200" ]; then
+            echo "::warning::Stale recovery did not return 200 — continuing with machine stop."
+          fi
+          exit 0
 
       - name: Stop Fly machine(s)
         env:

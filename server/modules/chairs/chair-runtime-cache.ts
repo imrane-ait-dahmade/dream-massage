@@ -58,6 +58,13 @@ export interface ChairMem {
   dirtyLive: boolean;
   /** In-memory only: suppress repeated start debounce while shift attribution is blocked. */
   startBlockReason: StartBlockReason | null;
+  /**
+   * First high-power detection while blocked (no open shift). Preserved so that when a
+   * shift opens we do not rebase startedAt to the re-detection tick.
+   */
+  pendingDetectedStartAt: Date | null;
+  /** Brief high-power spike while MAYBE_FINISHED — must last stopCancelSeconds to cancel stop. */
+  powerRecoveredSince: Date | null;
 }
 
 const FALLBACK_CONFIG: DetectionConfigMem = {
@@ -210,6 +217,8 @@ export async function hydrateRuntimeCache(): Promise<void> {
         : null,
       dirtyLive: false,
       startBlockReason: null,
+      pendingDetectedStartAt: null,
+      powerRecoveredSince: null,
     };
     // Seed max from DB if present
     if (mem.session && active) {
@@ -338,13 +347,30 @@ export function clearSessionMem(chair: ChairMem): void {
   chair.session = null;
 }
 
-/** After a shop-wide OPEN shift is created, allow blocked chairs to start normally on next poll. */
+/**
+ * After a shop-wide OPEN shift is created, allow blocked chairs to start normally.
+ * If we still have the original detection time and power is high, restore MAYBE_ACTIVE
+ * so the eventual startedAt keeps the first detection (not the shift-open tick).
+ */
 export function clearNoShiftStartBlocks(): number {
   let cleared = 0;
+  const nowMs = Date.now();
   for (const chair of chairsById.values()) {
-    if (chair.startBlockReason != null) {
-      chair.startBlockReason = null;
-      cleared++;
+    if (chair.startBlockReason == null) continue;
+    chair.startBlockReason = null;
+    cleared++;
+
+    const pendingMs = chair.pendingDetectedStartAt?.getTime() ?? null;
+    const power = chair.currentPowerWatts;
+    if (
+      pendingMs != null &&
+      power != null &&
+      power >= chair.config.startThresholdWatts &&
+      (chair.status === 'IDLE' || chair.status === 'MAYBE_ACTIVE')
+    ) {
+      chair.status = 'MAYBE_ACTIVE';
+      chair.maybeActiveSince = new Date(Math.min(pendingMs, nowMs));
+      // Keep pendingDetectedStartAt until _startSession consumes it.
     }
   }
   if (cleared > 0) {

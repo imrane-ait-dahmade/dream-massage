@@ -149,23 +149,20 @@ test('pure: shouldClearStartBlock when power drops below threshold', () => {
   );
 });
 
-test('TEST A — 20 min high power, no shift: bounded events', () => {
+test('TEST A — 20 min high power, no shift: session IS recorded (NO_OPEN_SHIFT no longer blocks)', () => {
   const state = runHighPowerEpisode(
     20 * 60_000,
     () => ({ shiftId: null, anomalyType: 'NO_OPEN_SHIFT' }),
   );
-  assert.equal(state.sessions, 0);
+  // Self-healing policy: always create the session from first detection.
+  assert.equal(state.sessions, 1);
   assert.equal(state.events.filter((e) => e === 'START_DETECTED').length, 1);
-  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 1);
+  assert.equal(state.events.filter((e) => e === 'SESSION_STARTED').length, 1);
+  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 0);
   assert.equal(state.shiftReads, 1);
-  assert.ok(state.dbWrites <= 8, `expected bounded writes, got ${state.dbWrites}`);
-  assert.ok(
-    state.events.length <= 2,
-    `expected at most 2 events, got ${state.events.length}: ${state.events.join(',')}`,
-  );
 });
 
-test('TEST B — power drop resets block; new episode allowed', () => {
+test('TEST B — NO_OPEN_SHIFT creates one session; no block loop', () => {
   const state: SimState = {
     status: 'IDLE',
     maybeActiveSinceMs: null,
@@ -183,26 +180,13 @@ test('TEST B — power drop resets block; new episode allowed', () => {
       anomalyType: 'NO_OPEN_SHIFT',
     }));
   }
-  assert.equal(state.startBlockReason, 'NO_OPEN_SHIFT');
-  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 1);
-
-  simulateTick(state, 3, t0 + 60_000, true, () => ({
-    shiftId: null,
-    anomalyType: 'NO_OPEN_SHIFT',
-  }));
+  assert.equal(state.sessions, 1);
   assert.equal(state.startBlockReason, null);
-
-  for (let i = 0; i <= 8; i += 1) {
-    simulateTick(state, 30, t0 + 70_000 + i * CFG.pollMs, true, () => ({
-      shiftId: null,
-      anomalyType: 'NO_OPEN_SHIFT',
-    }));
-  }
-  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 2);
-  assert.equal(state.events.filter((e) => e === 'START_DETECTED').length, 2);
+  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 0);
+  assert.equal(state.events.filter((e) => e === 'SESSION_STARTED').length, 1);
 });
 
-test('TEST C — shift start while power high clears block and allows session', () => {
+test('TEST C — session starts immediately under NO_OPEN_SHIFT (no wait for shift)', () => {
   const state: SimState = {
     status: 'IDLE',
     maybeActiveSinceMs: null,
@@ -212,28 +196,15 @@ test('TEST C — shift start while power high clears block and allows session', 
     dbWrites: 0,
     shiftReads: 0,
   };
-  let shiftOpen = false;
-  const resolve = (): ShiftResolve =>
-    shiftOpen
-      ? { shiftId: 'shift-matin', anomalyType: null }
-      : { shiftId: null, anomalyType: 'NO_OPEN_SHIFT' };
+  const resolve = (): ShiftResolve => ({ shiftId: null, anomalyType: 'NO_OPEN_SHIFT' });
 
   const t0 = 0;
-  for (let t = 0; t <= 35_000; t += CFG.pollMs) {
-    simulateTick(state, 30, t0 + t, true, resolve);
-  }
-  assert.equal(state.startBlockReason, 'NO_OPEN_SHIFT');
-  assert.equal(state.sessions, 0);
-
-  shiftOpen = true;
-  state.startBlockReason = null;
-
-  for (let t = 40_000; t <= 80_000; t += CFG.pollMs) {
+  for (let t = 0; t <= 80_000; t += CFG.pollMs) {
     simulateTick(state, 30, t0 + t, true, resolve);
   }
   assert.equal(state.sessions, 1);
   assert.equal(state.events.filter((e) => e === 'SESSION_STARTED').length, 1);
-  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 1);
+  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 0);
 });
 
 test('TEST D — ticks while blocked: no extra shift reads or events', () => {
@@ -258,7 +229,7 @@ test('TEST D — ticks while blocked: no extra shift reads or events', () => {
   assert.equal(state.dbWrites, 0);
 });
 
-test('TEST E — restart (hydrate) allows one new detection then suppresses', () => {
+test('TEST E — after session started, no second session while still ACTIVE-path IDLE reset', () => {
   const state: SimState = {
     status: 'IDLE',
     maybeActiveSinceMs: null,
@@ -272,21 +243,18 @@ test('TEST E — restart (hydrate) allows one new detection then suppresses', ()
   for (let t = 0; t <= 40_000; t += CFG.pollMs) {
     simulateTick(state, 30, t, true, () => ({ shiftId: null, anomalyType: 'NO_OPEN_SHIFT' }));
   }
-  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 1);
+  assert.equal(state.sessions, 1);
+  assert.equal(state.events.filter((e) => e === 'SESSION_STARTED').length, 1);
 
-  state.startBlockReason = null;
+  // Simulate chair returning to IDLE after end, then a new customer.
   state.status = 'IDLE';
   state.maybeActiveSinceMs = null;
 
   for (let t = 50_000; t <= 90_000; t += CFG.pollMs) {
     simulateTick(state, 30, t, true, () => ({ shiftId: null, anomalyType: 'NO_OPEN_SHIFT' }));
   }
-  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 2);
-
-  for (let t = 100_000; t <= 200_000; t += CFG.pollMs) {
-    simulateTick(state, 30, t, true, () => ({ shiftId: null, anomalyType: 'NO_OPEN_SHIFT' }));
-  }
-  assert.equal(state.events.filter((e) => e === 'SESSION_BLOCKED_NO_SHIFT').length, 2);
+  assert.equal(state.sessions, 2);
+  assert.equal(state.events.filter((e) => e === 'SESSION_STARTED').length, 2);
 });
 
 test('TEST F — MULTIPLE_OPEN_SHIFTS: no session, no aggressive loop', () => {

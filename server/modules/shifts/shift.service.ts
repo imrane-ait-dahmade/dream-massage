@@ -12,15 +12,26 @@ import {
   buildSelfStartSchedule,
 } from './shift-self-start.logic';
 import {
+  attachOrphanSessionsToOpenShift,
   canAutoCloseShift,
   finalizeRecoverableSessionsForShift,
   assessShiftCloseSessions,
 } from '../sessions/session-stale-recovery.service';
+import { clearNoShiftStartBlocks } from '../chairs/chair-runtime-cache';
 import {
   buildShiftAlreadyOpenMessage,
   resolveOpenShiftForSession,
   type OpenShiftResolveResult,
 } from './shift-open-resolve.logic';
+
+async function afterShiftOpened(shiftId: string): Promise<void> {
+  clearNoShiftStartBlocks();
+  try {
+    await attachOrphanSessionsToOpenShift(shiftId);
+  } catch (err) {
+    logger.warn(`[shift] attach orphan sessions failed: ${String(err)}`);
+  }
+}
 
 // ── Reusable include block for shift responses ─────────────────────────────────
 
@@ -214,6 +225,9 @@ export class ShiftService {
           },
           include: SHIFT_INCLUDE,
         });
+      }).then(async (created) => {
+        await afterShiftOpened(created.id);
+        return created;
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -387,7 +401,7 @@ export class ShiftService {
       }
     }
 
-    return prisma.shift.create({
+    const created = await prisma.shift.create({
       data: {
         staffMemberId:  input.staffMemberId,
         openedByUserId: openedByUserId,
@@ -398,6 +412,8 @@ export class ShiftService {
       },
       include: SHIFT_INCLUDE,
     });
+    await afterShiftOpened(created.id);
+    return created;
   }
 
   /**

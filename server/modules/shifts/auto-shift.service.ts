@@ -23,6 +23,8 @@ import {
   type ScheduleSlot,
   type ShiftTypeWindow,
 } from './auto-shift-period.logic';
+import { attachOrphanSessionsToOpenShift } from '../sessions/session-stale-recovery.service';
+import { clearNoShiftStartBlocks } from '../chairs/chair-runtime-cache';
 
 function autoShiftLog(message: string): void {
   logger.info(`AUTO_SHIFT: ${message}`);
@@ -363,6 +365,12 @@ class AutoShiftService {
         businessDate,
       });
       if (reopened) {
+        clearNoShiftStartBlocks();
+        try {
+          await attachOrphanSessionsToOpenShift(existing.id);
+        } catch (err) {
+          logger.warn(`[auto-shift] attach orphan sessions on reopen failed: ${String(err)}`);
+        }
         autoShiftLog(`decision: re-opened CLOSED shift ${existing.id} for ${schedule.staffMember.name}`);
         logger.info(
           `[auto-shift] Re-opened shift ${existing.id} for ${schedule.staffMember.name} ` +
@@ -374,7 +382,7 @@ class AutoShiftService {
       return { opened: 0, skipReason: 'reopen failed' };
     }
 
-    await prisma.shift.create({
+    const created = await prisma.shift.create({
       data: {
         staffMemberId:       schedule.staffMemberId,
         shiftTypeId:         schedule.shiftTypeId ?? activeType.id,
@@ -389,7 +397,15 @@ class AutoShiftService {
         notes:               'Auto-ouvert depuis le planning hebdomadaire',
         cashAccountId:       schedule.cashAccountId ?? null,
       },
+      select: { id: true },
     });
+
+    clearNoShiftStartBlocks();
+    try {
+      await attachOrphanSessionsToOpenShift(created.id);
+    } catch (err) {
+      logger.warn(`[auto-shift] attach orphan sessions failed: ${String(err)}`);
+    }
 
     autoShiftLog(
       `decision: opened ${activeType.name} for ${schedule.staffMember.name} ` +
