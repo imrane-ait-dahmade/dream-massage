@@ -8,6 +8,7 @@ import { logger } from '../../utils/logger';
 import { pricingService } from '../pricing/pricing.service';
 import { syncSessionCashLedgerInTx } from '../cash/session-cash-sync';
 import { syncShiftPrimeForSessionAfterCommit } from '../cash/shift-cash-sync';
+import { applyUncertainBilling, isUncertainAnomaly } from './session-uncertain.logic';
 
 function mergeAnomalyTypes(existing: string | null, added: string | null): string | null {
   if (!existing && !added) return null;
@@ -67,6 +68,18 @@ export async function finalizeActiveSession(
     }
   }
 
+  // Reconstructed / uncertain starts or ends → PENDING (« À vérifier »), never silent bill.
+  const uncertain = applyUncertainBilling({
+    anomalyType: mergedAnomaly,
+    billingStatus: pricing.billingStatus,
+    pricingAnomalyType: pricing.anomalyType,
+  });
+  if (uncertain.requiresReview || isUncertainAnomaly(mergedAnomaly)) {
+    mergedAnomaly = uncertain.anomalyType ?? mergedAnomaly;
+  }
+  const billingStatus = uncertain.billingStatus;
+  const skipCashForReview = uncertain.requiresReview;
+
   const avg =
     input.avgPowerWatts ??
     (input.minPowerWatts != null && input.maxPowerWatts != null
@@ -78,7 +91,7 @@ export async function finalizeActiveSession(
       where: { id: input.sessionId },
       data: {
         status: 'COMPLETED',
-        billingStatus: pricing.billingStatus,
+        billingStatus,
         anomalyType: mergedAnomaly,
         lowPowerDetectedAt: lowPowerAt,
         confirmedEndAt,
@@ -136,7 +149,7 @@ export async function finalizeActiveSession(
       select: { id: true },
     });
 
-    if (!input.skipCashSync && pricing.expectedAmount != null) {
+    if (!input.skipCashSync && !skipCashForReview && pricing.expectedAmount != null) {
       await syncSessionCashLedgerInTx(tx, {
         sessionId: input.sessionId,
         previousCorrectedAmount: null,
@@ -149,20 +162,22 @@ export async function finalizeActiveSession(
     }
   });
 
-  if (!input.skipCashSync) {
+  if (!input.skipCashSync && !skipCashForReview) {
     await syncShiftPrimeForSessionAfterCommit(input.sessionId);
   }
 
   const label = input.chairName ?? input.chairId.slice(-8);
   logger.info(
     `[session-finalize] ${label}: session ${input.sessionId.slice(-8)} FINISHED ` +
-      `(${durationSeconds}s, ${pricing.expectedAmount} MAD, recovery=${input.recoveryReason ?? 'normal'})`,
+      `(${durationSeconds}s, ${pricing.expectedAmount} MAD, recovery=${input.recoveryReason ?? 'normal'}` +
+      (uncertain.requiresReview ? ', À vérifier' : '') +
+      `)`,
   );
 
   return {
     durationSeconds,
     expectedAmount: pricing.expectedAmount,
-    billingStatus: pricing.billingStatus,
+    billingStatus,
     anomalyType: mergedAnomaly,
   };
 }

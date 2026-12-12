@@ -184,6 +184,7 @@ export async function processShellySyncTick(): Promise<{ hadTransition: boolean 
         relayIsOn: reading.relayIsOn,
         recordedAt: now,
         aenergy: reading.aenergy ?? null,
+        lastPollSuccessAt: previousSyncAt,
       });
       if (transitionNeedsDbWrite(kind)) {
         hadTransition = true;

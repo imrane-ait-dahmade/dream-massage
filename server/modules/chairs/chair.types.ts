@@ -7,4 +7,6 @@ export interface PowerReading {
   recordedAt?: Date;
   /** Gen2+ per-minute energy — optional; used after poller/offline gaps. */
   aenergy?: ShellyAenergy | null;
+  /** Previous successful Shelly poll (for late-start detection). */
+  lastPollSuccessAt?: Date | null;
 }
