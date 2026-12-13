@@ -1,5 +1,5 @@
 import { prisma } from '../../prisma';
-import { elapsedSeconds, getBusinessDate, getDayBoundsUtc } from '../../utils/time';
+import { elapsedSeconds, formatZonedClock, getBusinessDate, getDayBoundsUtc, getTimezone } from '../../utils/time';
 import { SESSION_OPERATIONAL_WHERE } from '../archive/archive-filters';
 import { getLiveChairFields } from './chair-runtime-cache';
 
@@ -295,11 +295,7 @@ class ChairDetailService {
           id: activeSession.id,
           startedAt: activeSession.startedAt.toISOString(),
           elapsedSeconds: elapsedSeconds(activeSession.startedAt),
-          startedAtLabel: activeSession.startedAt.toLocaleTimeString('fr-FR', {
-            hour: '2-digit',
-            minute: '2-digit',
-            timeZone: 'Africa/Casablanca',
-          }),
+          startedAtLabel: formatZonedClock(activeSession.startedAt, getTimezone()),
         }
       : null;
 

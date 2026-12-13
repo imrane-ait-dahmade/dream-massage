@@ -1,4 +1,20 @@
 import { env } from '../config/env';
+import {
+  getBusinessDate as zonedBusinessDate,
+  getDayBoundsUtc as zonedDayBoundsUtc,
+  getLocalSecondsSinceMidnight as zonedLocalSeconds,
+  getTimeZoneOffsetMs,
+  zonedLocalToUtc as zonedLocalToUtcHelper,
+} from './casablanca-tz';
+
+export {
+  formatZonedClock,
+  getTimeZoneOffsetMinutes,
+  getTimeZoneOffsetMs,
+  toWallClockUtcDate,
+  zonedIsoWeekday,
+  zonedParts,
+} from './casablanca-tz';
 
 export function nowISO(): string {
   return new Date().toISOString();
@@ -26,46 +42,7 @@ export function getBusinessDate(
   tz: string = env.APP_TIMEZONE,
   at: Date = new Date(),
 ): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(at);
-  const y = parts.find((p) => p.type === 'year')?.value ?? '2000';
-  const mo = parts.find((p) => p.type === 'month')?.value ?? '01';
-  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
-  return `${y}-${mo}-${d}`;
-}
-
-/**
- * Offset (ms) between wall-clock numbers in `timeZone` and the UTC instant.
- * Does not depend on the host process timezone (unlike Date#toLocaleString tricks).
- */
-function getTimeZoneOffsetMs(instant: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(instant);
-
-  const get = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((p) => p.type === type)?.value ?? '0');
-
-  const asUtcMs = Date.UTC(
-    get('year'),
-    get('month') - 1,
-    get('day'),
-    get('hour'),
-    get('minute'),
-    get('second'),
-  );
-  return asUtcMs - instant.getTime();
+  return zonedBusinessDate(tz, at);
 }
 
 export interface UtcOffsetTransition {
@@ -76,8 +53,8 @@ export interface UtcOffsetTransition {
 
 /**
  * UTC offset periods for `timeZone` over [now - pastDays, now + futureDays].
- * Lets clients with outdated tz databases (old phones) display business time
- * using the server's up-to-date rules (e.g. Morocco GMT+1 / Ramadan GMT+0).
+ * Lets clients with outdated tz databases display business time using the
+ * server helper (Casablanca 2026f GMT cutover included).
  */
 export function getUtcOffsetTransitions(
   timeZone: string = env.APP_TIMEZONE,
@@ -134,10 +111,6 @@ export function getCachedUtcOffsetTransitions(
   return value;
 }
 
-/**
- * Convert a wall-clock date/time in `timeZone` to a UTC Date.
- * Independent of the host OS timezone.
- */
 export function zonedLocalToUtc(
   businessDate: string,
   hours: number,
@@ -145,22 +118,7 @@ export function zonedLocalToUtc(
   seconds: number = 0,
   timeZone: string = env.APP_TIMEZONE,
 ): Date {
-  const [y, mo, d] = businessDate.split('-').map(Number);
-  const asUtcNumbers = Date.UTC(y, mo - 1, d, hours, minutes, seconds);
-  let utc = new Date(asUtcNumbers);
-  const offset1 = getTimeZoneOffsetMs(utc, timeZone);
-  utc = new Date(asUtcNumbers - offset1);
-  const offset2 = getTimeZoneOffsetMs(utc, timeZone);
-  if (offset2 !== offset1) {
-    utc = new Date(asUtcNumbers - offset2);
-  }
-  return utc;
-}
-
-function addCalendarDaysUtc(yyyyMmDd: string, n: number): string {
-  const [y, mo, d] = yyyyMmDd.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, mo - 1, d + n));
-  return dt.toISOString().slice(0, 10);
+  return zonedLocalToUtcHelper(businessDate, hours, minutes, seconds, timeZone);
 }
 
 /** UTC bounds for a business calendar day (start inclusive, end exclusive). */
@@ -168,9 +126,7 @@ export function getDayBoundsUtc(
   businessDate: string,
   tz: string = env.APP_TIMEZONE,
 ): { start: Date; end: Date } {
-  const start = zonedLocalToUtc(businessDate, 0, 0, 0, tz);
-  const end = zonedLocalToUtc(addCalendarDaysUtc(businessDate, 1), 0, 0, 0, tz);
-  return { start, end };
+  return zonedDayBoundsUtc(businessDate, tz);
 }
 
 /** Local HH:mm on a business calendar day → UTC Date. */
@@ -183,17 +139,7 @@ export function buildScheduledDatetime(businessDate: string, hhmm: string, tz: s
 
 /** Seconds since local midnight in the given timezone. */
 export function getLocalSecondsSinceMidnight(now: Date, tz: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric',
-    hour12: false,
-  }).formatToParts(now);
-  const h = parseInt(parts.find((p) => p.type === 'hour')?.value ?? '0', 10);
-  const m = parseInt(parts.find((p) => p.type === 'minute')?.value ?? '0', 10);
-  const s = parseInt(parts.find((p) => p.type === 'second')?.value ?? '0', 10);
-  return h * 3600 + m * 60 + s;
+  return zonedLocalSeconds(now, tz);
 }
 
 /**

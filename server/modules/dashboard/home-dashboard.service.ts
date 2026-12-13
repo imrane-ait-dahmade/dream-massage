@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../prisma';
-import { getTimezone } from '../../utils/time';
+import { getTimezone, toWallClockUtcDate, zonedParts } from '../../utils/time';
 import { STAFF_VISIBLE_WHERE, SESSION_OPERATIONAL_WHERE } from '../archive/archive-filters';
 import { cacheGet, cacheSet, cacheInvalidate } from '../../utils/memory-cache';
 import { withDbCircuit } from '../../utils/db-circuit-breaker';
@@ -39,7 +39,7 @@ import {
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
 function toLocalDate(date: Date, tz: string): Date {
-  return new Date(date.toLocaleString('en-US', { timeZone: tz }));
+  return toWallClockUtcDate(date, tz);
 }
 
 function parseHHmm(hhmm: string): number {
@@ -174,8 +174,8 @@ function inPeriodWindow(
   window: [number, number] | null,
 ): boolean {
   if (!window) return true;
-  const local = toLocalDate(startedAt, tz);
-  const localMin = local.getHours() * 60 + local.getMinutes();
+  const p = zonedParts(startedAt, tz);
+  const localMin = p.hour * 60 + p.minute;
   return localMin >= window[0] && localMin < window[1];
 }
 
@@ -643,25 +643,25 @@ export class HomeDashboardService {
       case 'day':
         bucketCount = 24;
         labels      = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}h`);
-        getBucket   = (dt) => dt.getHours();
+        getBucket   = (dt) => dt.getUTCHours();
         break;
       case 'week':
         bucketCount = 7;
         labels      = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
-        getBucket   = (dt) => (dt.getDay() + 6) % 7;
+        getBucket   = (dt) => (dt.getUTCDay() + 6) % 7;
         break;
       case 'month': {
         const daysInMonth = new Date(y, mo, 0).getDate();
         bucketCount = daysInMonth;
         labels      = Array.from({ length: daysInMonth }, (_, i) => String(i + 1));
-        getBucket   = (dt) => dt.getDate() - 1;
+        getBucket   = (dt) => dt.getUTCDate() - 1;
         break;
       }
       case 'year':
       default:
         bucketCount = 12;
         labels      = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc'];
-        getBucket   = (dt) => dt.getMonth();
+        getBucket   = (dt) => dt.getUTCMonth();
         break;
     }
 

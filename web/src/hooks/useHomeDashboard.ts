@@ -3,13 +3,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getHomeDashboard, ApiError } from '@/lib/api';
 import type { HomeDashboardFilters, HomeDashboardResponse } from '@/lib/types';
+import { businessDateYmd } from '@/lib/format';
 
-/** Calendar YYYY-MM-DD in the browser local timezone (Morocco = Africa/Casablanca). */
+/** Calendar YYYY-MM-DD in Africa/Casablanca (not the phone timezone). */
 function localDateISO(d: Date = new Date()): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return businessDateYmd(d);
 }
 
 export function defaultFilters(): HomeDashboardFilters {

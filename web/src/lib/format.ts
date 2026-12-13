@@ -1,3 +1,9 @@
+import {
+  CASABLANCA_ZONE,
+  getBusinessDate,
+  getTimeZoneOffsetMinutes,
+} from './casablanca-tz';
+
 /** Format a dirham amount: "1 380 DH" */
 export function formatDH(amount: number): string {
   return `${Math.round(amount).toLocaleString('fr-FR')} DH`;
@@ -35,12 +41,11 @@ export function serverNowMs(): number {
 }
 
 // ── Business time (Morocco) ────────────────────────────────────────────────────
-// Times are rendered with UTC offsets computed by the server (GET /api/time),
-// never with the phone's own timezone rules, which are outdated on some
-// devices (pre-2018 Morocco rules → 1h off).
+// Never use the phone timezone. Prefer server GET /api/time transitions; otherwise
+// casablanca-tz.ts (2026f GMT cutover) so display does not depend on ICU tzdata.
 
-const FALLBACK_TIME_ZONE = 'Africa/Casablanca';
-const TRANSITIONS_STORAGE_KEY = 'dm.businessTimeTransitions.v1';
+const FALLBACK_TIME_ZONE = CASABLANCA_ZONE;
+const TRANSITIONS_STORAGE_KEY = 'dm.businessTimeTransitions.v2026f';
 
 export interface UtcOffsetTransition {
   at: number;
@@ -97,32 +102,38 @@ function offsetMinutesAt(ms: number): number | null {
   return offset;
 }
 
-function formatBusiness(
-  input: string | number | Date,
-  options: Intl.DateTimeFormatOptions,
-  kind: 'time' | 'datetime',
-): string {
+function businessOffsetMinutes(ms: number): number {
+  return offsetMinutesAt(ms) ?? getTimeZoneOffsetMinutes(ms, FALLBACK_TIME_ZONE);
+}
+
+function formatBusinessTime(input: string | number | Date, withSeconds = false): string {
   const ms = input instanceof Date ? input.getTime() : new Date(input).getTime();
   if (!Number.isFinite(ms)) return '—';
+  const offset = businessOffsetMinutes(ms);
+  const wall = new Date(ms + offset * 60_000);
+  const hh = String(wall.getUTCHours()).padStart(2, '0');
+  const mm = String(wall.getUTCMinutes()).padStart(2, '0');
+  if (!withSeconds) return `${hh}:${mm}`;
+  const ss = String(wall.getUTCSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
 
-  const offset = offsetMinutesAt(ms);
-  const date = offset == null ? new Date(ms) : new Date(ms + offset * 60_000);
-  const timeZone = offset == null ? FALLBACK_TIME_ZONE : 'UTC';
-  const render = (tz: string | undefined) =>
-    kind === 'time'
-      ? date.toLocaleTimeString('fr-FR', { ...options, timeZone: tz })
-      : date.toLocaleString('fr-FR', { ...options, timeZone: tz });
-
-  try {
-    return render(timeZone);
-  } catch {
-    return render(undefined);
-  }
+function formatBusinessDateTime(input: string | number | Date, withYear: boolean): string {
+  const ms = input instanceof Date ? input.getTime() : new Date(input).getTime();
+  if (!Number.isFinite(ms)) return '—';
+  const offset = businessOffsetMinutes(ms);
+  const wall = new Date(ms + offset * 60_000);
+  const d = String(wall.getUTCDate()).padStart(2, '0');
+  const mo = String(wall.getUTCMonth() + 1).padStart(2, '0');
+  const hh = String(wall.getUTCHours()).padStart(2, '0');
+  const mm = String(wall.getUTCMinutes()).padStart(2, '0');
+  const date = withYear ? `${d}/${mo}/${wall.getUTCFullYear()}` : `${d}/${mo}`;
+  return `${date} ${hh}:${mm}`;
 }
 
 /** Format an ISO date string to HH:mm */
 export function formatTimeHHMM(isoString: string): string {
-  return formatBusiness(isoString, { hour: '2-digit', minute: '2-digit' }, 'time');
+  return formatBusinessTime(isoString);
 }
 
 /** Format seconds as compact duration: "2h05m" or "45m" */
@@ -136,38 +147,24 @@ export function formatDuration(totalSeconds: number): string {
 /** Format an ISO string to HH:mm (returns "—" if null) */
 export function formatTime(isoString: string | null | undefined): string {
   if (!isoString) return '—';
-  return formatBusiness(isoString, { hour: '2-digit', minute: '2-digit' }, 'time');
+  return formatBusinessTime(isoString);
 }
 
 /** HH:mm or HH:mm:ss for a Date or ISO string, in business time. */
 export function formatClockTime(input: Date | string, withSeconds = false): string {
-  return formatBusiness(
-    input,
-    withSeconds
-      ? { hour: '2-digit', minute: '2-digit', second: '2-digit' }
-      : { hour: '2-digit', minute: '2-digit' },
-    'time',
-  );
+  return formatBusinessTime(input, withSeconds);
 }
 
 /** Format an ISO string to date + time (fr-FR). */
 export function formatDateTime(isoString: string | null | undefined): string {
   if (!isoString) return '—';
-  return formatBusiness(
-    isoString,
-    { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' },
-    'datetime',
-  );
+  return formatBusinessDateTime(isoString, true);
 }
 
 /** Short date + time without year: "24/09 14:05". */
 export function formatDateTimeShort(isoString: string | null | undefined): string {
   if (!isoString) return '—';
-  return formatBusiness(
-    isoString,
-    { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' },
-    'datetime',
-  );
+  return formatBusinessDateTime(isoString, false);
 }
 
 /** Cash amounts with up to 2 decimals: "1 250,50 DH" */
@@ -203,19 +200,5 @@ export function businessDateYmd(
     return `${y}-${m}-${d}`;
   }
 
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date(ms));
-    const y = parts.find((p) => p.type === 'year')?.value ?? '2000';
-    const mo = parts.find((p) => p.type === 'month')?.value ?? '01';
-    const d = parts.find((p) => p.type === 'day')?.value ?? '01';
-    return `${y}-${mo}-${d}`;
-  } catch {
-    const d = new Date(ms);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }
+  return getBusinessDate(timeZone, ms);
 }

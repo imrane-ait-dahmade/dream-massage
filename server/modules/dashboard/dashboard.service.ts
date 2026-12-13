@@ -1,4 +1,4 @@
-import { elapsedSeconds, nowISO, getTimezone, getBusinessDate } from '../../utils/time';
+import { elapsedSeconds, nowISO, getTimezone, getBusinessDate, toWallClockUtcDate } from '../../utils/time';
 import { prisma } from '../../prisma';
 import { SESSION_OPERATIONAL_WHERE } from '../archive/archive-filters';
 import { cacheGet, cacheSet, cacheInvalidate } from '../../utils/memory-cache';
@@ -310,7 +310,7 @@ export interface RevenueStats {
 }
 
 function toLocalDate(date: Date, tz: string): Date {
-  return new Date(date.toLocaleString('en-US', { timeZone: tz }));
+  return toWallClockUtcDate(date, tz);
 }
 
 const REVENUE_STATS_BATCH = 1000;
@@ -346,21 +346,21 @@ export class RevenueStatsService {
     if (period === 'day') {
       bucketCount = 24;
       labels = Array.from({ length: 24 }, (_, i) => `${i.toString().padStart(2, '0')}h`);
-      getBucket = (d) => d.getHours();
+      getBucket = (d) => d.getUTCHours();
     } else if (period === 'week') {
       bucketCount = 7;
       labels = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
-      getBucket = (d) => (d.getDay() + 6) % 7;
+      getBucket = (d) => (d.getUTCDay() + 6) % 7;
     } else if (period === 'month') {
       const [y, mo] = from.split('-').map(Number);
       const daysInMonth = new Date(Date.UTC(y, mo, 0)).getUTCDate();
       bucketCount = daysInMonth;
       labels = Array.from({ length: daysInMonth }, (_, i) => String(i + 1));
-      getBucket = (d) => d.getDate() - 1;
+      getBucket = (d) => d.getUTCDate() - 1;
     } else {
       bucketCount = 12;
       labels = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc'];
-      getBucket = (d) => d.getMonth();
+      getBucket = (d) => d.getUTCMonth();
     }
 
     const revenue = new Array<number>(bucketCount).fill(0);

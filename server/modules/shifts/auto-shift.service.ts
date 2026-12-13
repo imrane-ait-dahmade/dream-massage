@@ -3,9 +3,11 @@ import { env } from '../../config/env';
 import { logger } from '../../utils/logger';
 import {
   buildScheduledDatetime,
+  formatZonedClock,
   getBusinessDate,
   getDayBoundsUtc,
   getTimezone,
+  zonedIsoWeekday,
 } from '../../utils/time';
 import { shiftService } from './shift.service';
 import {
@@ -33,14 +35,7 @@ function autoShiftLog(message: string): void {
 // ── Timezone helpers (schedule windows) ────────────────────────────────────────
 
 function todayDayOfWeek(tz: string): number {
-  const short =
-    new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' })
-      .formatToParts(new Date())
-      .find((p) => p.type === 'weekday')?.value ?? '';
-  const map: Record<string, number> = {
-    Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7,
-  };
-  return map[short] ?? 1;
+  return zonedIsoWeekday(new Date(), tz);
 }
 
 function toCloseCandidate(row: {
@@ -81,12 +76,7 @@ function buildCloseContext(
 }
 
 function formatLocalTime(now: Date, tz: string): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: tz,
-    hour:     '2-digit',
-    minute:   '2-digit',
-    hour12:   false,
-  }).format(now);
+  return formatZonedClock(now, tz);
 }
 
 // ── Service ────────────────────────────────────────────────────────────────────

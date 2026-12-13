@@ -3,7 +3,7 @@
 import { useState, useMemo } from 'react';
 import { Pencil, Search, Trash2, X, Layers } from 'lucide-react';
 import type { HomeRecentSession } from '@/lib/types';
-import { formatDH, formatElapsed, formatTime } from '@/lib/format';
+import { formatDH, formatElapsed, formatTime, formatClockTime } from '@/lib/format';
 import { deleteSession, ApiError } from '@/lib/api';
 import { SessionCorrectionModal } from './SessionCorrectionModal';
 import { SessionDeleteConfirmModal } from './SessionDeleteConfirmModal';
@@ -51,19 +51,10 @@ const BILLING_BADGE: Record<string, { label: string; cls: string }> = {
 // Always convert to Africa/Casablanca so filtering works regardless of browser timezone.
 
 function sessionLocalMinutes(isoString: string): number {
-  try {
-    const parts = new Intl.DateTimeFormat('fr-FR', {
-      timeZone: 'Africa/Casablanca',
-      hour:     '2-digit',
-      minute:   '2-digit',
-      hour12:   false,
-    }).formatToParts(new Date(isoString));
-    const h = Number(parts.find((p) => p.type === 'hour')?.value   ?? '0');
-    const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
-    return h * 60 + m;
-  } catch {
-    return -1;
-  }
+  const clock = formatClockTime(isoString);
+  const [h, m] = clock.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return -1;
+  return h * 60 + m;
 }
 
 function hhmmToMinutes(hhmm: string): number {
