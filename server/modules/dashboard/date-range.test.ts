@@ -164,4 +164,14 @@ test('month boundary: last ms of July in, first ms of August out for July-only',
   assert.ok(!(atAug < july.lt));
 });
 
+test('Dec 12 2026 (permanent GMT): bounds are 00:00Z–next 00:00Z', () => {
+  const r = buildDateRangeFilter('2026-12-12', '2026-12-12', TZ);
+  assert.equal(r.gte.toISOString(), '2026-12-12T00:00:00.000Z');
+  assert.equal(r.lt.toISOString(), '2026-12-13T00:00:00.000Z');
+  const late = new Date('2026-12-12T23:30:00.000Z');
+  assert.ok(late >= r.gte && late < r.lt);
+  const next = new Date('2026-12-13T00:00:00.000Z');
+  assert.ok(!(next < r.lt));
+});
+
 console.log('All dashboard date-range tests passed.');

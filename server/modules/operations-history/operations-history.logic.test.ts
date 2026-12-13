@@ -287,11 +287,15 @@ function testNoRawCodesInOutput(): void {
 }
 
 function testCasablancaDayKey(): void {
-  // Pick an instant where Africa/Casablanca is UTC+1 in tzdata (late 2025).
-  // 23:58 UTC → 00:58 Casablanca next calendar day — must NOT use the UTC date.
-  const at = new Date('2025-12-11T23:58:00.000Z');
-  assert.equal(getBusinessDate('Africa/Casablanca', at), '2025-12-12');
-  assert.equal(at.toISOString().slice(0, 10), '2025-12-11');
+  // After 2026-09-20 Casablanca is GMT: 23:30 UTC is still 12 Dec locally.
+  const gmt = new Date('2026-12-12T23:30:00.000Z');
+  assert.equal(getBusinessDate('Africa/Casablanca', gmt), '2026-12-12');
+  assert.equal(gmt.toISOString().slice(0, 10), '2026-12-12');
+
+  // Before the decree, late 2025 is still UTC+1: 23:58 UTC is 00:58 next day.
+  const winter2025 = new Date('2025-12-11T23:58:00.000Z');
+  assert.equal(getBusinessDate('Africa/Casablanca', winter2025), '2025-12-12');
+  assert.equal(winter2025.toISOString().slice(0, 10), '2025-12-11');
 }
 
 testStartAndStop();

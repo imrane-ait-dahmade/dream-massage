@@ -2,6 +2,11 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../../prisma';
 import { logger } from '../../utils/logger';
 import { env } from '../../config/env';
+import {
+  buildScheduledDatetime,
+  getBusinessDate,
+  zonedIsoWeekday,
+} from '../../utils/time';
 import type { ScheduleCreateInput, ScheduleUpdateInput } from './shift-settings.types';
 import {
   duplicateScheduleMessage,
@@ -45,36 +50,7 @@ import {
 
 // Returns ISO 8601 day-of-week (1=Monday … 7=Sunday) in the app timezone.
 function todayDayOfWeek(tz: string): number {
-  const formatter = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' });
-  const short = formatter.formatToParts(new Date()).find((p) => p.type === 'weekday')?.value ?? '';
-  const map: Record<string, number> = {
-    Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7,
-  };
-  return map[short] ?? 1;
-}
-
-function getBusinessDate(tz: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
-    year:     'numeric',
-    month:    '2-digit',
-    day:      '2-digit',
-  }).formatToParts(new Date());
-  const y  = parts.find((p) => p.type === 'year')?.value  ?? '2000';
-  const mo = parts.find((p) => p.type === 'month')?.value ?? '01';
-  const d  = parts.find((p) => p.type === 'day')?.value   ?? '01';
-  return `${y}-${mo}-${d}`;
-}
-
-function buildScheduledDatetime(businessDate: string, hhmm: string, tz: string): Date {
-  const [hStr, mStr] = hhmm.split(':');
-  const h = parseInt(hStr ?? '0', 10);
-  const m = parseInt(mStr ?? '0', 10);
-  const probeUTC    = new Date(`${businessDate}T00:00:00Z`);
-  const local       = new Date(probeUTC.toLocaleString('en-US', { timeZone: tz }));
-  const offsetMs    = local.getTime() - probeUTC.getTime();
-  const midnightUTC = new Date(probeUTC.getTime() - offsetMs);
-  return new Date(midnightUTC.getTime() + (h * 60 + m) * 60_000);
+  return zonedIsoWeekday(new Date(), tz);
 }
 
 export type TodayShiftStatus = 'upcoming' | 'active' | 'completed' | 'rest';
