@@ -3,14 +3,12 @@ name: Fly - Keep alive morning
 # Pings /health every 15 min during the critical morning window so the machine
 # stays reachable even if Fly auto_stop is enabled in production (fly.toml in
 # the repo sets auto_stop_machines = "off", but an older deploy may differ).
-# 08:00–12:00 Africa/Casablanca (Morocco, UTC+1).
+# 08:00–12:00 Morocco (UTC+0 since 2026-09-20).
 # Incoming HTTP also triggers auto_start_machines when the machine was stopped.
 on:
   schedule:
     - cron: "0,15,30,45 8-11 * * *"
-      timezone: "Africa/Casablanca"
     - cron: "0 12 * * *"
-      timezone: "Africa/Casablanca"
   workflow_dispatch: {}
 
 env:
@@ -21,10 +19,25 @@ jobs:
   keepalive:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Check actual safe time window
+        id: window
+        shell: bash
+        run: |
+          source .github/scripts/fly-schedule-window.sh
+          if fly_window_allowed keepalive; then
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+            echo "Outside safe keepalive window; no Fly or app calls."
+          fi
+
       - name: Install flyctl
+        if: steps.window.outputs.allowed == 'true'
         uses: superfly/flyctl-actions/setup-flyctl@master
 
       - name: Ensure jq is available
+        if: steps.window.outputs.allowed == 'true'
         run: |
           if command -v jq >/dev/null 2>&1; then
             echo "jq is already available: $(jq --version)"
@@ -34,8 +47,11 @@ jobs:
           fi
 
       - name: Ping health endpoint
+        if: steps.window.outputs.allowed == 'true'
         run: |
           set +e
+          source .github/scripts/fly-schedule-window.sh
+          if ! fly_window_allowed keepalive; then echo "Keepalive window closed — skipping ping."; exit 0; fi
           URL="${PROD_URL}/health"
           echo "==> Keep-alive ping: $URL"
           echo "Time UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -61,9 +77,12 @@ jobs:
           exit 0
 
       - name: Ensure machine is started (fallback)
+        if: steps.window.outputs.allowed == 'true'
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
+          source .github/scripts/fly-schedule-window.sh
+          if ! fly_window_allowed keepalive; then echo "Keepalive window closed."; exit 0; fi
           if [ -z "${FLY_API_TOKEN:-}" ]; then
             echo "FLY_API_TOKEN not set — skipping machine start fallback."
             exit 0
@@ -79,6 +98,7 @@ jobs:
           echo "==> $STOPPED machine(s) not started — attempting flyctl machine start..."
           flyctl machines list -a "$FLY_APP" --json | jq -r '.[] | select(.state != "started") | .id' | while read -r ID; do
             [ -z "$ID" ] && continue
+            if ! fly_window_allowed keepalive; then echo "Keepalive window closed."; break; fi
             echo "Starting $ID..."
             flyctl machine start "$ID" -a "$FLY_APP" 2>&1 || true
           done
