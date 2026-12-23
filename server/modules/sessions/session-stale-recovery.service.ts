@@ -297,10 +297,16 @@ export async function prepareChairForDisable(chairId: string): Promise<void> {
 }
 
 /** Scan all chairs with ACTIVE sessions and recover stale ones. */
-export async function runStaleSessionRecovery(force = false): Promise<number> {
+export interface StaleRecoveryScanResult {
+  /** Includes disabled chairs and candidates not yet recoverable. */
+  candidateCount: number;
+  recovered: number;
+}
+
+export async function scanStaleSessions(force = false): Promise<StaleRecoveryScanResult | null> {
   const nowMs = Date.now();
   if (!force && nowMs - lastRecoveryAtMs < RECOVERY_MIN_INTERVAL_MS) {
-    return 0;
+    return null;
   }
   lastRecoveryAtMs = nowMs;
 
@@ -321,7 +327,12 @@ export async function runStaleSessionRecovery(force = false): Promise<number> {
   if (recovered > 0) {
     logger.info(`[stale-recovery] Recovered ${recovered} stale session(s)`);
   }
-  return recovered;
+  return { candidateCount: chairs.length, recovered };
+}
+
+/** Preserve the public count-only API for boot, external trigger and shutdown. */
+export async function runStaleSessionRecovery(force = false): Promise<number> {
+  return (await scanStaleSessions(force))?.recovered ?? 0;
 }
 
 /**

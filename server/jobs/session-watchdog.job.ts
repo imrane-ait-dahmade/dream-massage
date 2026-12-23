@@ -9,17 +9,35 @@
  */
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
+import { usageMetrics } from '../utils/usage-metrics';
 import { dashboardService } from '../modules/dashboard/dashboard.service';
 import { homeDashboardService } from '../modules/dashboard/home-dashboard.service';
-import { runStaleSessionRecovery } from '../modules/sessions/session-stale-recovery.service';
-import { refreshMaxSessionSeconds } from '../modules/chairs/session-max-duration';
+import { scanStaleSessions } from '../modules/sessions/session-stale-recovery.service';
+import { getAllChairMem, isRuntimeHydrated, isRuntimeReconcileRequested } from '../modules/chairs/chair-runtime-cache';
+import { runtimeNeedsStaleRecovery } from '../modules/chairs/chair-runtime-db.logic';
+import { createIdleAwareWatchdog, getWatchdogIdleIntervalMs } from './session-watchdog.logic';
 
 let intervalId: ReturnType<typeof setInterval> | null = null;
 let running = false;
 
+const watchdog = createIdleAwareWatchdog({
+  now: Date.now,
+  getRuntime: () => ({
+    hydrated: isRuntimeHydrated(),
+    reconciliationRequested: isRuntimeReconcileRequested(),
+    hasCandidates: runtimeNeedsStaleRecovery(getAllChairMem()),
+  }),
+  // Forced scan retains the original DB-wide recovery, including disabled chairs.
+  scan: () => {
+    usageMetrics.incr('watchdogScans');
+    return scanStaleSessions(true);
+  },
+  idleIntervalMs: getWatchdogIdleIntervalMs(process.env.SESSION_WATCHDOG_IDLE_INTERVAL_MS),
+});
+
 const g = globalThis as unknown as { __sessionWatchdogStarted?: boolean };
 
-/** Default 60s — cheap DB scan; recovery itself is rate-limited internally. */
+/** Active cases and unknown state keep the original 60s recovery tick. */
 export function getWatchdogIntervalMs(): number {
   const raw = process.env.SESSION_WATCHDOG_INTERVAL_MS;
   if (raw && /^\d+$/.test(raw)) return Math.max(15_000, parseInt(raw, 10));
@@ -30,8 +48,9 @@ export async function runSessionWatchdogTick(): Promise<number> {
   if (running) return 0;
   running = true;
   try {
-    await refreshMaxSessionSeconds();
-    const recovered = await runStaleSessionRecovery(true);
+    const result = await watchdog.tick();
+    if (result === null) usageMetrics.incr('watchdogIdleSkips');
+    const recovered = result?.recovered ?? 0;
     if (recovered > 0) {
       dashboardService.invalidateCache();
       homeDashboardService.invalidateCache();
@@ -56,6 +75,8 @@ export function startSessionWatchdog(): void {
   g.__sessionWatchdogStarted = true;
   const ms = getWatchdogIntervalMs();
   logger.info(`[session-watchdog] Starting — interval ${ms}ms (APP_TIMEZONE=${env.APP_TIMEZONE})`);
+
+  watchdog.reset();
 
   // Run once shortly after boot (hydrate may still be in progress).
   setTimeout(() => {
