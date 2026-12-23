@@ -25,6 +25,8 @@ primary_region = "iad"
   AUTO_SHIFT_CHECK_INTERVAL_MS = "1800000"
   # DB-backed stale session watchdog (survives restarts; not an in-memory timer).
   SESSION_WATCHDOG_INTERVAL_MS = "60000"
+  # Empty, hydrated runtime + confirmed empty DB scan: at most one safety scan per 15 min.
+  SESSION_WATCHDOG_IDLE_INTERVAL_MS = "900000"
 
 [deploy]
   release_command = "npx prisma migrate deploy"

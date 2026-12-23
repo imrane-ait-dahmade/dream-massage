@@ -16,6 +16,8 @@ export type MetricsSnapshot = {
   cacheMisses: number;
   retriesBlocked: number;
   powerFlushes: number;
+  watchdogScans: number;
+  watchdogIdleSkips: number;
 };
 
 const counters: MetricsSnapshot = {
@@ -31,6 +33,8 @@ const counters: MetricsSnapshot = {
   cacheMisses: 0,
   retriesBlocked: 0,
   powerFlushes: 0,
+  watchdogScans: 0,
+  watchdogIdleSkips: 0,
 };
 
 let reportIntervalId: NodeJS.Timeout | null = null;
@@ -69,6 +73,8 @@ export const usageMetrics = {
           cacheMisses: s.cacheMisses,
           retriesBlocked: s.retriesBlocked,
           powerFlushes: s.powerFlushes,
+          watchdogScans: s.watchdogScans,
+          watchdogIdleSkips: s.watchdogIdleSkips,
         })}`,
       );
       usageMetrics.reset();
