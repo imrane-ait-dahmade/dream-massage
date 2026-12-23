@@ -5,21 +5,16 @@ name: Fly - Stop night
 # let it wake back up from incoming traffic. Fly.io only bills while a
 # machine is running, so these extra stops cut overnight cost.
 #
-# IMPORTANT: use Africa/Casablanca (not hard-coded UTC). Morocco is usually
-# UTC+1, but switches to UTC+0 during Ramadan — a fixed "45 22 * * *" cron
-# then stops the app an hour before shop close and leaves ACTIVE sessions
-# hanging until morning (inflated durations / wrong session counts).
-#
+# Morocco is permanently UTC+0 since 2026-09-20. The actual runner-clock
+# guard below is required because GitHub may execute scheduled jobs late.
+# Only stop between 00:00 and 05:00, well before opening.
 # 00:00 Morocco = after 23:45 shop close + stopConfirm (~3 min) buffer.
 # 02:00 / 04:00 = re-stop if traffic woke the machine.
 on:
   schedule:
     - cron: "0 0 * * *"
-      timezone: "Africa/Casablanca"
     - cron: "0 2 * * *"
-      timezone: "Africa/Casablanca"
     - cron: "0 4 * * *"
-      timezone: "Africa/Casablanca"
   workflow_dispatch: {}
 
 env:
@@ -31,7 +26,21 @@ jobs:
   stop:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Check actual safe time window
+        id: window
+        shell: bash
+        run: |
+          source .github/scripts/fly-schedule-window.sh
+          if fly_window_allowed night; then
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+            echo "Outside safe night window; no Fly or app calls."
+          fi
+
       - name: Verify FLY_API_TOKEN secret
+        if: steps.window.outputs.allowed == 'true'
         run: |
           if [ -z "${{ secrets.FLY_API_TOKEN }}" ]; then
             echo "::error::FLY_API_TOKEN secret is missing. Add it under repo Settings > Secrets and variables > Actions, then re-run this workflow."
@@ -40,9 +49,11 @@ jobs:
           echo "FLY_API_TOKEN secret is present."
 
       - name: Install flyctl
+        if: steps.window.outputs.allowed == 'true'
         uses: superfly/flyctl-actions/setup-flyctl@master
 
       - name: Ensure jq is available
+        if: steps.window.outputs.allowed == 'true'
         run: |
           if command -v jq >/dev/null 2>&1; then
             echo "jq is already available: $(jq --version)"
@@ -53,11 +64,29 @@ jobs:
           fi
 
       - name: Finalize recoverable stale sessions before stop
+        if: steps.window.outputs.allowed == 'true'
         env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           SHIFT_AUTOMATION_SECRET: ${{ secrets.SHIFT_AUTOMATION_SECRET }}
         run: |
           set +e
+          source .github/scripts/fly-schedule-window.sh
+          if ! fly_window_allowed night; then echo "Night window closed — skipping recovery."; exit 0; fi
+          # Do not wake Fly/Neon just to run recovery if every machine is stopped.
+          if ! MACHINES_JSON=$(flyctl machines list -a "$FLY_APP" --json); then
+            echo "::error::Could not inspect machine state before recovery."
+            exit 1
+          fi
+          if ! jq -e 'type == "array"' <<< "$MACHINES_JSON" >/dev/null; then
+            echo "::error::Invalid machine inventory before recovery."
+            exit 1
+          fi
+          if ! jq -e 'any(.[]; .state == "started")' <<< "$MACHINES_JSON" >/dev/null; then
+            echo "No started machines; skipping recovery to avoid waking Fly/Neon."
+            exit 0
+          fi
+          if ! fly_window_allowed night; then echo "Night window closed — skipping recovery."; exit 0; fi
           SECRET="${CRON_SECRET:-$SHIFT_AUTOMATION_SECRET}"
           if [ -z "$SECRET" ]; then
             echo "::warning::CRON_SECRET not set — skipping stale-session recovery before stop."
@@ -79,6 +108,7 @@ jobs:
           exit 0
 
       - name: Stop Fly machine(s)
+        if: steps.window.outputs.allowed == 'true'
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
@@ -89,6 +119,8 @@ jobs:
           set -u
           set -o pipefail
 
+          source .github/scripts/fly-schedule-window.sh
+          if ! fly_window_allowed night; then echo "Night window closed — skipping stop."; exit 0; fi
           APP="$FLY_APP"
 
           echo "flyctl version: $(flyctl version)"
@@ -122,6 +154,10 @@ jobs:
               continue
             fi
 
+            if ! fly_window_allowed night; then
+              echo "Night window closed — no further stops."
+              exit "$FAILED"
+            fi
             echo "Action        : stopping..."
             OUTPUT=$(flyctl machine stop "$ID" -a "$APP" 2>&1)
             RC=$?
