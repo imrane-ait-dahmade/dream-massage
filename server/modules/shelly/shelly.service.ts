@@ -6,6 +6,7 @@ import { request as httpsRequest } from 'https';
 import { env } from '../../config/env';
 import { logger } from '../../utils/logger';
 import type { ShellyApiResponse, ShellyReading } from './shelly.types';
+import { normalizeShellyReading } from './shelly-reading.logic';
 
 // ── Config helpers ─────────────────────────────────────────────────────────────
 
@@ -110,49 +111,9 @@ export class ShellyService {
       throw new Error(`Unexpected Shelly response shape: ${JSON.stringify(raw).slice(0, 200)}`);
     }
 
-    // Index results by device ID for O(1) lookup
-    const byId = new Map(raw.map((entry) => [entry.id, entry]));
-
-    return chairs.map(({ chairName, id }) => {
-      const entry = byId.get(id);
-
-      if (!entry || entry.online === 0) {
-        return {
-          chairName,
-          deviceId: id,
-          isOnline: false,
-          powerWatts: 0,
-          relayIsOn: false,
-          aenergy: null,
-        };
-      }
-
-      const ds = entry.status;
-
-      // Power — Gen1 Shelly Plug S: meters[0].power
-      // Gen2/3 Shelly Plus/Pro: switch:0.apower or pm1:0.apower
-      let powerWatts = 0;
-      if (ds?.meters?.[0]?.power !== undefined) {
-        powerWatts = ds.meters[0].power;
-      } else if (ds?.['switch:0']?.apower !== undefined) {
-        powerWatts = ds['switch:0'].apower;
-      } else if (ds?.['pm1:0']?.apower !== undefined) {
-        powerWatts = ds['pm1:0'].apower;
-      }
-
-      // Relay — Gen1: relays[0].ison  |  Gen2/3: switch:0.output
-      let relayIsOn = false;
-      if (ds?.relays?.[0]?.ison !== undefined) {
-        relayIsOn = ds.relays[0].ison;
-      } else if (ds?.['switch:0']?.output !== undefined) {
-        relayIsOn = ds['switch:0'].output;
-      }
-
-      // Energy history (Gen2+) — last 3 complete minutes for gap reconstruction
-      const aenergy = ds?.['switch:0']?.aenergy ?? ds?.['pm1:0']?.aenergy ?? null;
-
-      return { chairName, deviceId: id, isOnline: true, powerWatts, relayIsOn, aenergy };
-    });
+    // Ignore malformed items in a partial response: missing devices remain unavailable.
+    const byId = new Map(raw.filter((entry) => entry && typeof entry.id === 'string').map((entry) => [entry.id, entry]));
+    return chairs.map(({ chairName, id }) => normalizeShellyReading(chairName, id, byId.get(id)));
   }
 }
 

@@ -8,7 +8,7 @@ import { logger } from '../../utils/logger';
 import { pricingService } from '../pricing/pricing.service';
 import { syncSessionCashLedgerInTx } from '../cash/session-cash-sync';
 import { syncShiftPrimeForSessionAfterCommit } from '../cash/shift-cash-sync';
-import { applyUncertainBilling, isUncertainAnomaly } from './session-uncertain.logic';
+import { applyUncertainBilling, isUncertainAnomaly, resolveReviewedPrice } from './session-uncertain.logic';
 
 function mergeAnomalyTypes(existing: string | null, added: string | null): string | null {
   if (!existing && !added) return null;
@@ -29,13 +29,14 @@ export type FinalizeSessionInput = {
   endedAt: Date;
   confirmedEndAt?: Date;
   lowPowerDetectedAt?: Date | null;
-  endPowerWatts: number;
+  endPowerWatts: number | null;
   minPowerWatts?: number | null;
   maxPowerWatts?: number | null;
   avgPowerWatts?: number | null;
   existingAnomalyType?: string | null;
   recoveryReason?: string | null;
   skipCashSync?: boolean;
+  preserveOffline?: boolean;
 };
 
 export type FinalizeSessionResult = {
@@ -79,6 +80,11 @@ export async function finalizeActiveSession(
   }
   const billingStatus = uncertain.billingStatus;
   const skipCashForReview = uncertain.requiresReview;
+  const { expectedAmount, matchedPlanId, pricingSnapshot } = resolveReviewedPrice({
+    requiresReview: skipCashForReview, expectedAmount: pricing.expectedAmount,
+    matchedPlanId: pricing.matchedPlanId, pricingSnapshot: { ...pricing.pricingSnapshot,
+      ...(skipCashForReview ? { technicalAnomaly: mergedAnomaly } : {}) },
+  });
 
   const avg =
     input.avgPowerWatts ??
@@ -101,23 +107,23 @@ export async function finalizeActiveSession(
         minPowerWatts: input.minPowerWatts,
         maxPowerWatts: input.maxPowerWatts,
         avgPowerWatts: avg,
-        matchedPlanId: pricing.matchedPlanId,
-        expectedAmount: pricing.expectedAmount,
-        pricingSnapshot: pricing.pricingSnapshot as Prisma.InputJsonValue,
+        matchedPlanId,
+        expectedAmount,
+        pricingSnapshot: pricingSnapshot as Prisma.InputJsonValue,
       },
       select: { id: true },
     });
     await tx.chair.update({
       where: { id: input.chairId },
       data: {
-        status: 'IDLE',
+        status: input.preserveOffline ? 'OFFLINE' : 'IDLE',
         currentSessionId: null,
         maybeFinishedSince: null,
         maybeActiveSince: null,
         stateChangedAt: confirmedEndAt,
-        currentPowerWatts: input.endPowerWatts,
-        isOnline: true,
-        lastSyncedAt: confirmedEndAt,
+        currentPowerWatts: input.preserveOffline ? null : input.endPowerWatts,
+        isOnline: !input.preserveOffline,
+        ...(input.preserveOffline ? {} : { lastSyncedAt: confirmedEndAt, lastOnlineAt: confirmedEndAt, offlineSince: null, statusBeforeOffline: null }),
       },
       select: { id: true },
     });
@@ -127,7 +133,7 @@ export async function finalizeActiveSession(
         sessionId: input.sessionId,
         eventType: 'END_CONFIRMED',
         fromStatus: 'MAYBE_FINISHED',
-        toStatus: 'IDLE',
+        toStatus: input.preserveOffline ? 'OFFLINE' : 'IDLE',
         powerWatts: input.endPowerWatts,
         message: input.recoveryReason ?? null,
         createdAt: confirmedEndAt,
@@ -139,9 +145,9 @@ export async function finalizeActiveSession(
         chairId: input.chairId,
         sessionId: input.sessionId,
         eventType: 'SESSION_FINISHED',
-        toStatus: 'IDLE',
+        toStatus: input.preserveOffline ? 'OFFLINE' : 'IDLE',
         message:
-          `${durationSeconds}s → ${pricing.expectedAmount} MAD` +
+          `${durationSeconds}s → ${expectedAmount == null ? 'à vérifier' : `${expectedAmount} MAD`}` +
           (mergedAnomaly ? ` [${mergedAnomaly}]` : '') +
           (input.recoveryReason ? ` (${input.recoveryReason})` : ''),
         createdAt: confirmedEndAt,
@@ -169,14 +175,14 @@ export async function finalizeActiveSession(
   const label = input.chairName ?? input.chairId.slice(-8);
   logger.info(
     `[session-finalize] ${label}: session ${input.sessionId.slice(-8)} FINISHED ` +
-      `(${durationSeconds}s, ${pricing.expectedAmount} MAD, recovery=${input.recoveryReason ?? 'normal'}` +
+      `(${durationSeconds}s, ${expectedAmount == null ? 'unconfirmed estimate' : `${expectedAmount} MAD`}, recovery=${input.recoveryReason ?? 'normal'}` +
       (uncertain.requiresReview ? ', À vérifier' : '') +
       `)`,
   );
 
   return {
     durationSeconds,
-    expectedAmount: pricing.expectedAmount,
+    expectedAmount,
     billingStatus,
     anomalyType: mergedAnomaly,
   };

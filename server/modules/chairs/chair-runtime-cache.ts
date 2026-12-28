@@ -65,6 +65,10 @@ export interface ChairMem {
   pendingDetectedStartAt: Date | null;
   /** Brief high-power spike while MAYBE_FINISHED — must last stopCancelSeconds to cancel stop. */
   powerRecoveredSince: Date | null;
+  /** Last valid chair observation BEFORE the initial high-power candidate (not confirmation). */
+  lastValidBeforeStartAt?: Date | null;
+  /** A confirmed start candidate was detected on recovery from a blind interval. */
+  startAfterDataGap?: boolean;
 }
 
 const FALLBACK_CONFIG: DetectionConfigMem = {

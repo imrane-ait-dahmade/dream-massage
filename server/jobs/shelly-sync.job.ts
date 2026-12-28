@@ -37,6 +37,7 @@ let lastSyncAt: Date | null = null;
 let consecutiveErrors = 0;
 let lastTransitionAt: Date | null = null;
 let lastTickHadTransition = false;
+let tickInFlight = false;
 /** Throttle DB heartbeats so Neon stays quiet — Historique still gets gap/heartbeat samples. */
 let lastHeartbeatPersistMs = 0;
 const HEARTBEAT_PERSIST_INTERVAL_MS = 15 * 60_000;
@@ -141,7 +142,30 @@ export async function processShellySyncTick(): Promise<{ hadTransition: boolean 
 
   const ids = await loadChairIds();
   const previousSyncAt = lastSyncAt;
-  const readings = await shellyService.fetchDeviceStates();
+  let readings: Awaited<ReturnType<typeof shellyService.fetchDeviceStates>>;
+  try {
+    readings = await shellyService.fetchDeviceStates();
+  } catch (error) {
+    // No batch data is also a blind interval. Preserve sessions; invalidate stale
+    // connectivity rather than leaving green/idle readings on an API failure.
+    const failedAt = new Date();
+    lastTickHadTransition = false;
+    for (const chairId of Object.values(ids)) {
+      try {
+        const kind = await chairStateService.processChairReading(chairId, { powerWatts: null, isOnline: false, recordedAt: failedAt });
+        if (transitionNeedsDbWrite(kind)) {
+          lastTickHadTransition = true;
+          lastTransitionAt = failedAt;
+          dashboardService.invalidateCache();
+          homeDashboardService.invalidateCache();
+        }
+      } catch (stateError) {
+        if (isTemporaryDbError(stateError)) recordDbFailure(stateError, (l) => logger.error(l));
+        else logger.error('[shelly-sync] Could not mark unavailable chair');
+      }
+    }
+    throw error;
+  }
   const now = new Date();
   let hadTransition = false;
 
@@ -217,7 +241,7 @@ export async function processShellySyncTick(): Promise<{ hadTransition: boolean 
       const kind = await chairStateService.processChairReading(chairId, {
         powerWatts: reading.powerWatts,
         isOnline: reading.isOnline,
-        relayIsOn: reading.relayIsOn,
+        relayIsOn: reading.relayIsOn ?? undefined,
         recordedAt: now,
         aenergy: reading.aenergy ?? null,
         lastPollSuccessAt: previousSyncAt,
@@ -247,6 +271,10 @@ export async function processShellySyncTick(): Promise<{ hadTransition: boolean 
  * Wrapper that suppresses log spam for repeated network errors.
  */
 export async function tryShellySyncTick(): Promise<{ ok: boolean; hadTransition: boolean }> {
+  // A slow HTTP response must never overlap a newer tick and overwrite its state.
+  if (tickInFlight) return { ok: false, hadTransition: false };
+  tickInFlight = true;
+  lastTickHadTransition = false;
   try {
     const result = await processShellySyncTick();
     return { ok: true, hadTransition: result.hadTransition };
@@ -260,7 +288,9 @@ export async function tryShellySyncTick(): Promise<{ ok: boolean; hadTransition:
         `[shelly-sync] Tick failed (${consecutiveErrors} consecutive): ${String(err)}`,
       );
     }
-    return { ok: false, hadTransition: false };
+    return { ok: false, hadTransition: lastTickHadTransition };
+  } finally {
+    tickInFlight = false;
   }
 }
 

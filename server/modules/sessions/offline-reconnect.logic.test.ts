@@ -75,3 +75,7 @@ testResumeWhenStillRunning();
 testPlanFallbackWhenNoEnergy();
 testEnergyReconstruct();
 console.log('offline-reconnect.logic.test.ts: ok');
+
+// Above stop threshold but below start threshold: already-active chair remains active.
+assert.equal(decideOfflineReconnect({startedAtMs:0,reconnectMs:120_000,offlineSinceMs:60_000,currentPowerWatts:6,stopThresholdWatts:5,runningThresholdWatts:7,statusBeforeOffline:'ACTIVE',maybeFinishedSinceMs:null,aenergy:null,plans}).action,'RESUME');
+assert.equal(decideOfflineReconnect({startedAtMs:0,reconnectMs:120_000,offlineSinceMs:60_000,currentPowerWatts:0,stopThresholdWatts:5,runningThresholdWatts:7,statusBeforeOffline:'ACTIVE',maybeFinishedSinceMs:null,aenergy:null,plans}).action,'FINALIZE');

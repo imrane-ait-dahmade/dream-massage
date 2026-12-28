@@ -22,7 +22,7 @@ export interface ShellyDeviceResult {
   code: string;
   gen: string;
   online: 0 | 1; // Shelly uses 0/1, not boolean
-  status: ShellyDeviceStatus;
+  status?: ShellyDeviceStatus;
 }
 
 // The batch endpoint returns a plain array of device results
@@ -33,8 +33,8 @@ export interface ShellyReading {
   chairName: string;
   deviceId: string;
   isOnline: boolean;
-  powerWatts: number;
-  relayIsOn: boolean;
+  powerWatts: number | null;
+  relayIsOn: boolean | null;
   /** Present on Gen2+ when the device clock is synced — used to reconstruct gaps. */
   aenergy?: ShellyAenergy | null;
 }

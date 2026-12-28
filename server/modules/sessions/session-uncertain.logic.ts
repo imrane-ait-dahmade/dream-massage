@@ -8,13 +8,14 @@ export const UNCERTAIN_ANOMALY_TYPES = [
   'OFFLINE_ENERGY_RECONSTRUCTED',
   'LATE_DETECTION',
   'LATE_START_RECONSTRUCTED',
+  'STALE_ACTIVE_AFTER_SYNC_GAP',
 ] as const;
 
 export type UncertainAnomalyType = (typeof UNCERTAIN_ANOMALY_TYPES)[number];
 
 export function isUncertainAnomaly(anomalyType: string | null | undefined): boolean {
   if (!anomalyType) return false;
-  return (UNCERTAIN_ANOMALY_TYPES as readonly string[]).includes(anomalyType);
+  return anomalyType.split(',').some((part) => (UNCERTAIN_ANOMALY_TYPES as readonly string[]).includes(part.trim()));
 }
 
 export type PlanDuration = { id?: string; durationSeconds: number };
@@ -89,4 +90,12 @@ export function applyUncertainBilling(input: {
     anomalyType: input.anomalyType,
     requiresReview: true,
   };
+}
+
+/** A suggested price stays in the technical snapshot until an authorized plan assignment. */
+export function resolveReviewedPrice(input: { requiresReview: boolean; expectedAmount: number; matchedPlanId: string | null; pricingSnapshot: Record<string, unknown> }) {
+  return input.requiresReview ? {
+    expectedAmount: null, matchedPlanId: null,
+    pricingSnapshot: { ...input.pricingSnapshot, requiresReview: true, estimatedAmount: input.expectedAmount, suggestedPlanId: input.matchedPlanId },
+  } : { expectedAmount: input.expectedAmount, matchedPlanId: input.matchedPlanId, pricingSnapshot: input.pricingSnapshot };
 }

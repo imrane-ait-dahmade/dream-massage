@@ -46,7 +46,7 @@ export function decideOfflineReconnect(input: {
     input.maybeFinishedSinceMs != null || input.statusBeforeOffline === 'MAYBE_FINISHED';
 
   // Still drawing massage-level power → session continues.
-  if (input.currentPowerWatts >= input.runningThresholdWatts) {
+  if (input.currentPowerWatts > input.stopThresholdWatts) {
     return {
       action: 'RESUME',
       restoredStatus: wasMaybeFinished ? 'MAYBE_FINISHED' : 'ACTIVE',

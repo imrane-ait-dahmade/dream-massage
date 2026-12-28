@@ -147,3 +147,7 @@ test('stale recovery runs when a chair holds or may hold a session', () => {
 });
 
 console.log(`All ${passed} chair-runtime-db logic tests passed.`);
+
+const freshValid = new Date(120_000);
+const staleValid = new Date(0);
+assert.equal(carryOverRuntimeState(chair({lastOnlineAt:freshValid,lastSyncedAt:freshValid,dirtyLive:false}),chair({lastOnlineAt:staleValid,lastSyncedAt:staleValid})).lastOnlineAt,freshValid);
