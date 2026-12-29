@@ -8,7 +8,7 @@ import { finalizeActiveSession } from '../sessions/session-finalize.service';
 import { decideOfflineReconnect } from '../sessions/offline-reconnect.logic';
 import { resolveStartAfterPollerGap } from '../sessions/late-detection.logic';
 import { usageMetrics } from '../../utils/usage-metrics';
-import type { PowerReading } from './chair.types';
+import { isValidPowerReading, type PowerReading, type ValidPowerReading } from './chair.types';
 import {
   decideTransition,
   powerChanged,
@@ -117,10 +117,27 @@ export class ChairStateService {
     if (!chair.isEnabled) return 'NONE';
     if (chair.status === 'MAINTENANCE' || chair.status === 'ERROR') return 'NONE';
 
+    // Invalid or absent telemetry is never an idle sample. Keep business state
+    // through the outage, and correct existing contradictory offline flags too.
+    if (!isValidPowerReading(reading)) {
+      if (chair.status !== 'OFFLINE') {
+        await this._handleOffline(chair, now);
+        return 'OFFLINE';
+      }
+      if (chair.isOnline || chair.currentPowerWatts !== null) {
+        chair.isOnline = false;
+        chair.currentPowerWatts = null;
+        chair.dirtyLive = true;
+        upsertChairMem(chair);
+      }
+      return 'NONE';
+    }
+
+    const previousValidAt = chair.lastOnlineAt ?? reading.lastPollSuccessAt ?? null;
     const effective = toEffective(chair.config);
 
     // Blocked start episode (self-start, no valid shift) — memory-only ticks until power drop or shift open.
-    if (chair.startBlockReason != null && reading.isOnline) {
+    if (chair.startBlockReason != null && chair.status !== 'OFFLINE' && reading.isOnline) {
       if (shouldClearStartBlock(
         chair.startBlockReason,
         reading.powerWatts,
@@ -233,8 +250,17 @@ export class ChairStateService {
       return kind;
     }
     if (kind === 'ONLINE_RECOVERY') {
+      const outageSince = chair.offlineSince;
+      const preGapStart = chair.statusBeforeOffline === 'MAYBE_ACTIVE' ? chair.maybeActiveSince : null;
+      const hasGap = outageSince != null && now.getTime() - outageSince.getTime() >= effective.effectiveStartConfirmSeconds * 1000;
       await this._handleOnlineRecovery(chair, reading, effective, now);
-      // Continue with recovered status on same reading (IDLE if we closed the session)
+      // A fresh start must remember the last per-chair observation before the gap,
+      // not the successful batch immediately before confirmation.
+      if (chair.status === 'IDLE') {
+        chair.lastValidBeforeStartAt = previousValidAt;
+        chair.startAfterDataGap = hasGap || preGapStart != null;
+        if (preGapStart && reading.powerWatts >= effective.startThresholdWatts) chair.pendingDetectedStartAt = preGapStart;
+      }
       return this.processChairReading(chairId, reading);
     }
 
@@ -259,6 +285,11 @@ export class ChairStateService {
     }
 
     if (kind === 'NONE' || kind === 'POWER_SAMPLE_ONLY') {
+      if (chair.status === 'IDLE' && reading.powerWatts < effective.startThresholdWatts) {
+        chair.lastValidBeforeStartAt = null;
+        chair.startAfterDataGap = false;
+        if (chair.startBlockReason == null) chair.pendingDetectedStartAt = null;
+      }
       // No business transition — zero DB writes this tick
       upsertChairMem(chair);
       return kind;
@@ -268,9 +299,12 @@ export class ChairStateService {
     usageMetrics.incr('stateTransitions');
     switch (kind) {
       case 'IDLE_TO_MAYBE_ACTIVE':
+        if (!chair.startAfterDataGap) chair.lastValidBeforeStartAt = previousValidAt;
         await this._idleToMaybeActive(chair, reading.powerWatts, now);
         break;
       case 'MAYBE_ACTIVE_TO_IDLE':
+        chair.lastValidBeforeStartAt = null;
+        chair.startAfterDataGap = false;
         await this._maybeActiveToIdle(chair, reading.powerWatts, now);
         break;
       case 'MAYBE_ACTIVE_TO_ACTIVE':
@@ -462,15 +496,11 @@ export class ChairStateService {
     powerWatts: number,
     cfg: EffectiveConfig,
     now: Date,
-    reading?: PowerReading,
+    reading?: ValidPowerReading,
   ): Promise<void> {
     const maybeActiveSince = chair.maybeActiveSince!;
-    // Prefer poller timestamp from the sync job; fall back to chair.lastSyncedAt if stale.
-    const lastPollBeforeDetectMs =
-      reading?.lastPollSuccessAt?.getTime() ??
-      (chair.lastSyncedAt && chair.lastSyncedAt.getTime() < now.getTime() - 5_000
-        ? chair.lastSyncedAt.getTime()
-        : null);
+    // Use the predecessor captured at the first detection, not the confirmation tick.
+    const lastPollBeforeDetectMs = chair.lastValidBeforeStartAt?.getTime() ?? null;
 
     usageMetrics.incr('dbReads');
     lastTickDbWrites += 1;
@@ -575,6 +605,11 @@ export class ChairStateService {
       aenergy: reading?.aenergy ?? null,
       runningThresholdWatts: cfg.startThresholdWatts,
     });
+    // A known blind interval is uncertain even when below the generic 60s gap
+    // threshold; never invent a start earlier than the observed high sample.
+    if (chair.startAfterDataGap && !late.anomalyType) {
+      anomalyType = mergeAnomalyInline(anomalyType, 'LATE_DETECTION');
+    }
     if (late.anomalyType) {
       startedAtMs = late.startedAtMs;
       anomalyType = mergeAnomalyInline(anomalyType, late.anomalyType);
@@ -663,6 +698,8 @@ export class ChairStateService {
 
     chair.status = 'ACTIVE';
     chair.maybeActiveSince = null;
+    chair.lastValidBeforeStartAt = null;
+    chair.startAfterDataGap = false;
     chair.stateChangedAt = now;
     bindSessionMem(chair, {
       id: session.id,
@@ -794,7 +831,7 @@ export class ChairStateService {
         startPowerWatts: endPowerWatts,
         minPowerWatts: endPowerWatts,
         maxPowerWatts: endPowerWatts,
-        anomalyType: 'NO_OPEN_SHIFT',
+        anomalyType: chair.startAfterDataGap ? 'NO_OPEN_SHIFT,LATE_DETECTION' : 'NO_OPEN_SHIFT',
         lowPowerDetectedAt: endedAt,
       },
       select: { id: true, startedAt: true, anomalyType: true },
@@ -816,6 +853,8 @@ export class ChairStateService {
       skipCashSync: true,
     });
     chair.pendingDetectedStartAt = null;
+    chair.startAfterDataGap = false;
+    chair.lastValidBeforeStartAt = null;
     chair.status = 'IDLE';
     chair.maybeActiveSince = null;
     chair.maybeFinishedSince = null;
@@ -829,31 +868,33 @@ export class ChairStateService {
 
   private async _handleOffline(chair: ChairMem, now: Date): Promise<void> {
     const prev = chair.status;
+    // Commit the transition and audit together, so a failed write can be retried.
+    await prisma.$transaction(async (tx) => {
+      await tx.chair.update({
+        where: { id: chair.id },
+        data: { status: 'OFFLINE', statusBeforeOffline: prev, offlineSince: now,
+          isOnline: false, currentPowerWatts: null, lastSyncedAt: chair.lastSyncedAt, lastOnlineAt: chair.lastOnlineAt },
+        select: { id: true },
+      });
+      await tx.chairEvent.create({ data: { chairId: chair.id, sessionId: chair.currentSessionId,
+        eventType: 'DEVICE_OFFLINE', fromStatus: prev, toStatus: 'OFFLINE', createdAt: now }, select: { id: true } });
+    });
     chair.statusBeforeOffline = prev;
     chair.status = 'OFFLINE';
     chair.offlineSince = now;
     chair.isOnline = false;
-    chair.lastSyncedAt = now;
-    lastTickDbWrites += 2;
+    chair.currentPowerWatts = null;
+    chair.powerRecoveredSince = null;
+    chair.dirtyLive = false;
+    // Do not overwrite lastOnlineAt / lastSyncedAt with a failed measurement.
     usageMetrics.incr('dbWrites', 2);
-    await prisma.chair.update({
-      where: { id: chair.id },
-      data: {
-        status: 'OFFLINE',
-        statusBeforeOffline: prev,
-        offlineSince: now,
-        isOnline: false,
-        lastSyncedAt: now,
-      },
-      select: { id: true },
-    });
-    await this._event(chair.id, null, 'DEVICE_OFFLINE', prev, 'OFFLINE', null, null, now);
+    lastTickDbWrites += 2;
     logger.info(`[state-machine] ${chair.name}: → OFFLINE (was ${prev})`);
   }
 
   private async _handleOnlineRecovery(
     chair: ChairMem,
-    reading: PowerReading,
+    reading: ValidPowerReading,
     cfg: EffectiveConfig,
     now: Date,
   ): Promise<void> {
@@ -940,59 +981,47 @@ export class ChairStateService {
       }
     }
 
-    let restored: ChairStatus = 'IDLE';
-    if (activeSession) {
-      if (row?.maybeFinishedSince != null || row?.statusBeforeOffline === 'MAYBE_FINISHED') {
-        restored = 'MAYBE_FINISHED';
-        chair.maybeFinishedSince = row?.maybeFinishedSince ?? chair.maybeFinishedSince;
-      } else {
-        restored = 'ACTIVE';
-      }
-    }
-
+    const restored: ChairStatus = activeSession ? 'ACTIVE' : 'IDLE';
+    const interrupted = activeSession != null && (offlineSinceMs == null ||
+      now.getTime() - offlineSinceMs >= cfg.effectiveStopConfirmSeconds * 1000 ||
+      statusBeforeOffline === 'MAYBE_FINISHED');
+    const resumedAnomaly = interrupted
+      ? mergeAnomalyInline(activeSession!.anomalyType, 'OFFLINE_DURING_SESSION')
+      : activeSession?.anomalyType ?? null;
+    // Commit the resumed session and chair state together. Keep the same ID and shift.
+    await prisma.$transaction(async (tx) => {
+      if (activeSession) await tx.chairSession.update({ where: { id: activeSession.id },
+        data: { anomalyType: resumedAnomaly, lowPowerDetectedAt: null }, select: { id: true } });
+      await tx.chair.update({ where: { id: chair.id }, data: {
+        status: restored, isOnline: true, lastOnlineAt: now, lastSyncedAt: now,
+        currentPowerWatts: reading.powerWatts, offlineSince: null, statusBeforeOffline: null,
+        currentSessionId: activeSession?.id ?? null, maybeFinishedSince: null, maybeActiveSince: null,
+      }, select: { id: true } });
+      await tx.chairEvent.create({ data: { chairId: chair.id, sessionId: activeSession?.id ?? null,
+        eventType: 'DEVICE_ONLINE', fromStatus: 'OFFLINE', toStatus: restored,
+        powerWatts: reading.powerWatts, message: interrupted ? 'OFFLINE_DURING_SESSION' : null,
+        createdAt: now }, select: { id: true } });
+    });
+    const writes = activeSession ? 3 : 2;
+    lastTickDbWrites += writes;
+    usageMetrics.incr('dbWrites', writes);
+    // High power now: invalidate the old stop candidate, preserve existing metrics.
+    chair.maybeFinishedSince = null;
+    chair.maybeActiveSince = null;
+    chair.powerRecoveredSince = null;
     chair.status = restored;
     chair.isOnline = true;
+    chair.currentPowerWatts = reading.powerWatts;
+    chair.lastSyncedAt = now;
     chair.lastOnlineAt = now;
     chair.offlineSince = null;
     chair.statusBeforeOffline = null;
     chair.currentSessionId = activeSession?.id ?? null;
     if (activeSession) {
-      bindSessionMem(chair, {
-        id: activeSession.id,
-        startedAt: activeSession.startedAt,
-        anomalyType: activeSession.anomalyType,
-        startPower: activeSession.startPowerWatts ?? activeSession.minPowerWatts ?? 0,
-      });
-    } else {
-      clearSessionMem(chair);
-    }
-
-    lastTickDbWrites += 2;
-    usageMetrics.incr('dbWrites', 2);
-    await prisma.chair.update({
-      where: { id: chair.id },
-      data: {
-        status: restored,
-        isOnline: true,
-        lastOnlineAt: now,
-        offlineSince: null,
-        statusBeforeOffline: null,
-        currentSessionId: activeSession?.id ?? null,
-        maybeFinishedSince:
-          restored === 'MAYBE_FINISHED' ? chair.maybeFinishedSince : null,
-      },
-      select: { id: true },
-    });
-    await this._event(
-      chair.id,
-      activeSession?.id ?? null,
-      'DEVICE_ONLINE',
-      'OFFLINE',
-      restored,
-      reading.powerWatts,
-      null,
-      now,
-    );
+      if (chair.session?.id === activeSession.id) chair.session.anomalyType = resumedAnomaly;
+      else bindSessionMem(chair, { id: activeSession.id, startedAt: activeSession.startedAt,
+        anomalyType: resumedAnomaly, startPower: activeSession.startPowerWatts ?? activeSession.minPowerWatts ?? reading.powerWatts });
+    } else clearSessionMem(chair);
     logger.info(`[state-machine] ${chair.name}: OFFLINE → ${restored} (recovered)`);
   }
 

@@ -34,3 +34,7 @@ assert.equal(billing.billingStatus, 'PENDING');
 assert.equal(billing.requiresReview, true);
 
 console.log('session-uncertain.logic.test.ts: ok');
+
+assert.equal(isUncertainAnomaly('OFFLINE_DURING_SESSION,STALE_RECOVERY'), true);
+assert.equal(isUncertainAnomaly('NO_OPEN_SHIFT, LATE_DETECTION,TOO_SHORT'), true);
+assert.equal(applyUncertainBilling({anomalyType:'OFFLINE_DURING_SESSION,STALE_RECOVERY',billingStatus:'CALCULATED',pricingAnomalyType:null}).requiresReview,true);

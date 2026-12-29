@@ -152,6 +152,7 @@ async function applyRecoveryDecision(
     return true;
   }
 
+  const preserveOffline = decision.reason === 'OFFLINE_DURING_SESSION';
   const endedAt = new Date(decision.endedAtMs);
   await finalizeActiveSession({
     sessionId: session.id,
@@ -161,18 +162,20 @@ async function applyRecoveryDecision(
     endedAt,
     confirmedEndAt: endedAt,
     lowPowerDetectedAt: endedAt,
-    endPowerWatts,
+    endPowerWatts: preserveOffline ? null : endPowerWatts,
+    preserveOffline,
     minPowerWatts: session.minPowerWatts,
     maxPowerWatts: session.maxPowerWatts,
     avgPowerWatts: null,
     existingAnomalyType: session.anomalyType,
-    recoveryReason: recoveryReasonOverride ?? decision.reason,
+    recoveryReason: preserveOffline ? decision.reason : recoveryReasonOverride ?? decision.reason,
     skipCashSync: shouldSkipCashSyncOnSessionFinalize(session.shiftId),
   });
 
   const mem = getChairMem(chairId);
   if (mem) {
-    mem.status = 'IDLE';
+    mem.status = preserveOffline ? 'OFFLINE' : 'IDLE';
+    if (preserveOffline) { mem.isOnline = false; mem.currentPowerWatts = null; }
     mem.currentSessionId = null;
     mem.maybeFinishedSince = null;
     clearSessionMem(mem);

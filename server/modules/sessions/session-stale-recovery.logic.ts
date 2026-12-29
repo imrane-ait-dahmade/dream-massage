@@ -66,6 +66,16 @@ export function resolveSyncGapEndMs(c: StaleSessionCandidate): number | null {
 export function evaluateStaleSessionRecovery(c: StaleSessionCandidate): StaleRecoveryDecision {
   if (c.sessionStatus !== 'ACTIVE') return { action: 'none' };
 
+  // An offline chair has no current measurement. Only the safety cap may resolve it,
+  // and that resolution is explicitly uncertain, not a confirmed bill.
+  if (c.chairStatus === 'OFFLINE') {
+    if (c.maxSessionSeconds != null && c.maxSessionSeconds > 0 &&
+        c.nowMs - c.startedAtMs >= c.maxSessionSeconds * 1000) {
+      return { action: 'finalize', endedAtMs: c.startedAtMs + c.maxSessionSeconds * 1000, reason: 'OFFLINE_DURING_SESSION' };
+    }
+    return { action: 'none' };
+  }
+
   // Hard cap always wins — even if the chair still draws high power (flapping / stuck).
   if (c.maxSessionSeconds != null && c.maxSessionSeconds > 0) {
     const elapsedSec = (c.nowMs - c.startedAtMs) / 1000;
@@ -116,7 +126,7 @@ export function evaluateStaleSessionRecovery(c: StaleSessionCandidate): StaleRec
   // ACTIVE (or OFFLINE-with-session) after a sync gap: chair is low-power now, but we
   // were not polling long enough for a normal stopConfirm. Cap end at lastSyncedAt.
   if (
-    (c.chairStatus === 'ACTIVE' || c.chairStatus === 'OFFLINE') &&
+    c.chairStatus === 'ACTIVE' &&
     lowPower
   ) {
     const gapEndMs = resolveSyncGapEndMs(c);

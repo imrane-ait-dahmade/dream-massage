@@ -331,6 +331,7 @@ export function buildPlanChangeSessionUpdate(
     pricingSnapshot: {
       ...previous,
       reason: 'MANUAL_PLAN_CHANGE',
+      ...(previous.requiresReview === true ? { requiresReview: false, manualReviewCompleted: true } : {}),
       source,
       requestId: requestId ?? null,
       actorUserId,

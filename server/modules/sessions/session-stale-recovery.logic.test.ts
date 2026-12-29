@@ -259,3 +259,10 @@ test('ACTIVE past maxSessionSeconds force-ends even with high power', () => {
 });
 
 console.log('\nAll session-stale-recovery logic tests passed.');
+
+// An old low-power sample must not close an offline chair. At the safety cap,
+// it is a reviewable interruption and not a confirmed end/pricing decision.
+assert.equal(evaluateStaleSessionRecovery({...BASE,chairStatus:'OFFLINE',currentPowerWatts:0,maxSessionSeconds:null}).action,'none');
+const blindCap=evaluateStaleSessionRecovery({...BASE,chairStatus:'OFFLINE',currentPowerWatts:null,maxSessionSeconds:1800});
+assert.equal(blindCap.action,'finalize');
+if(blindCap.action==='finalize') assert.equal(blindCap.reason,'OFFLINE_DURING_SESSION');

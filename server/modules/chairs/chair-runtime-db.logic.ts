@@ -30,10 +30,23 @@ export function carryOverRuntimeState(prev: ChairMem | undefined, next: ChairMem
     next.dirtyLive = true;
   }
 
+  // A steady wattage does not set dirtyLive on every poll. Preserve the latest
+  // valid observation when the same enabled/online state is reconciled.
+  if (prev.isEnabled && next.isEnabled && prev.isOnline && next.isOnline && prev.status === next.status &&
+      prev.currentSessionId === next.currentSessionId && prev.lastOnlineAt &&
+      (!next.lastOnlineAt || prev.lastOnlineAt > next.lastOnlineAt)) {
+    next.lastOnlineAt = prev.lastOnlineAt;
+    next.lastSyncedAt = prev.lastSyncedAt;
+  }
   if (next.status === 'IDLE' && prev.startBlockReason != null) {
     next.startBlockReason = prev.startBlockReason;
   }
 
+  // Carry the original detection evidence, not the later confirmation poll.
+  if (next.status === 'MAYBE_ACTIVE' && prev.status === 'MAYBE_ACTIVE') {
+    next.lastValidBeforeStartAt = prev.lastValidBeforeStartAt;
+    next.startAfterDataGap = prev.startAfterDataGap;
+  }
   // Memory-only fields the DB does not store.
   if (prev.pendingDetectedStartAt != null && next.pendingDetectedStartAt == null) {
     next.pendingDetectedStartAt = prev.pendingDetectedStartAt;
